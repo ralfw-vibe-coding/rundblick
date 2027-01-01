@@ -63,14 +63,16 @@ export type BuchungDto = {
 
 export type ExternDto = {
   id: string; kalender: string; konto: string; farbe: string; titel: string;
-  /** Minuten seit Mitternacht; null = ganztägig */
+  /** Minuten seit Mitternacht; null = ganztägig; ende höchstens 24:00 – volle Länge (auch über Mitternacht) steht in dauer */
   start: number | null; ende: number | null; belegt: boolean; ort: string;
-  notiz: string; datum: Datum;
-  /** darf Rundblick ihn löschen (Kalender beschreibbar)? */
+  notiz: string; datum: Datum; dauer: Minuten;
+  /** ganztägig: erster Tag und Anzahl Tage des Termins */
+  erster: Datum; tage: number;
+  /** darf Rundblick ihn ändern und löschen (Kalender beschreibbar)? */
   loeschbar: boolean;
   /** Vorkommen einer Serie – gelöscht wird nur dieses */
   serie: boolean;
-  /** Verschieben beauftragt, ein Mac führt es aus (steht schon am neuen Platz) */
+  /** Anlegen/Ändern beauftragt, ein Mac führt es aus (Anzeige schon wie gewünscht) */
   wartet?: boolean;
 };
 
@@ -123,7 +125,7 @@ export type EinstellungenDto = {
   /** woher die externen Kalender kommen: direkt (EventKit …) oder aus der Ablage eines Macs; offene/fehlgeschlagene Aufträge */
   kalenderquelle: {
     art: 'direkt' | 'ablage'; herkunft: { geraet: string; zeit: string } | null; offeneAuftraege: number;
-    fehler: { art: 'spiegeln' | 'verschieben' | 'loeschen'; titel: string; meldung: string; zeit: string }[];
+    fehler: { art: 'spiegeln' | 'verschieben' | 'loeschen' | 'anlegen' | 'aendern'; titel: string; meldung: string; zeit: string }[];
   };
   datenordner: string;
   geraet: string;
@@ -181,8 +183,13 @@ export interface Body {
   aufgabeAusExtern(c: { externId: string }): Promise<CommandStatus>;
   /** externen Termin in Google/iCloud löschen (bei Serien nur dieses Vorkommen) */
   externLoeschen(c: { externId: string }): Promise<CommandStatus>;
-  /** externen Termin verschieben (Tag, Beginn, Dauer; bei Serien nur dieses Vorkommen) – ids.externId = neue Kennung */
-  externVerschieben(c: { externId: string; datum: Datum; start: Uhrzeit | null; dauer?: Minuten }): Promise<CommandStatus>;
+  /** externen Termin ziehen (bei Serien nur dieses Vorkommen): mit start = Tag + Uhrzeit (ganztägige bekommen die Standarddauer), ohne = nur der Tag */
+  externVerschieben(c: { externId: string; datum: Datum; start: Uhrzeit | null }): Promise<CommandStatus>;
+  /** externen Termin ändern – nur die angegebenen Felder (bei Serien nur dieses Vorkommen). start null = ganztägig, datum dann der erste von „tage“ Tagen.
+   *  ids.externId/datum = Kennung und Tag danach (können sich ändern) */
+  externAendern(c: { externId: string; titel?: string; notiz?: string; ort?: string; datum?: Datum; start?: Uhrzeit | null; dauer?: Minuten; tage?: number }): Promise<CommandStatus>;
+  /** neuen Termin direkt in einem externen Kalender anlegen (start null = ganztägig; ohne dauer: Standarddauer) – ids.externId/datum */
+  externAnlegen(c: { kalenderId: string; titel: string; datum: Datum; start: Uhrzeit | null; dauer?: Minuten; tage?: number; ort?: string; notiz?: string }): Promise<CommandStatus>;
   // ---- Commands: Board & Planung
   spalteAnlegen(c: { name: string; kategorie: KategorieId }): Promise<CommandStatus>;
   spalteUmbenennen(c: { statusId: Id; name: string }): Promise<CommandStatus>;
@@ -251,7 +258,7 @@ export const BODY_METHODEN: readonly BodyMethode[] = [
   'abgleich', 'abgleichen', 'abgleichVerbinden', 'abgleichTrennen',
   'aktualisierung', 'aktualisierungOrdnerWaehlen', 'aktualisierungOrdnerEntfernen', 'aktualisierungPruefen', 'aktualisierungInstallieren',
   'aufgabeErfassen', 'schnellErfassen', 'aufgabeAendern', 'statusSetzen', 'aufgabeAbschliessen', 'aufgabeWiedereroeffnen', 'aufgabeVerwerfen', 'aufgabeArchivieren', 'aufgabeGesehen', 'aufgabeAusArchivHolen', 'anhangHinzufuegen', 'anhangEntfernen', 'aufgabeVerschieben',
-  'buchungAnlegen', 'buchungEintragen', 'buchungAendern', 'buchungStornieren', 'aufgabeAusBuchung', 'buchungSpiegeln', 'verknuepfungLoesen', 'aufgabeAusExtern', 'externLoeschen', 'externVerschieben',
+  'buchungAnlegen', 'buchungEintragen', 'buchungAendern', 'buchungStornieren', 'aufgabeAusBuchung', 'buchungSpiegeln', 'verknuepfungLoesen', 'aufgabeAusExtern', 'externLoeschen', 'externVerschieben', 'externAendern', 'externAnlegen',
   'spalteAnlegen', 'spalteUmbenennen', 'kategorieUmbenennen', 'spaltenSortieren', 'spalteEntfernen', 'tageskapazitaetFestlegen', 'standarddauerFestlegen', 'tageszeitFestlegen',
   'kalenderEinstellen', 'kalenderZugriffAnfragen', 'synchronisieren', 'layoutSpeichern',
   'notizErfassen', 'notizAendern', 'notizVerwerfen', 'notizAnhangHinzufuegen', 'notizAnhangEntfernen', 'aufgabeAusNotiz', 'logbuch', 'notiz',

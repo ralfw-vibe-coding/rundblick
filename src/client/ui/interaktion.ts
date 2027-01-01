@@ -2,6 +2,7 @@
 import { dauerText, plusTage, relativ, uhrzeit } from '../../basis/datum';
 import type { CommandStatus } from '../../body/interface';
 import { body } from './body';
+import { kalenderWahlAnbinden, kalenderWahlHtml, RUNDBLICK } from './kalenderwahl';
 import { aufgabeOeffnen, buchungOeffnen, externOeffnen, notizOeffnen, schliessen } from './detail';
 import { ICON } from './bausteine';
 import { I } from './icons';
@@ -85,12 +86,12 @@ export function interaktionAnbinden(): void {
     if (t.closest('[data-booking], .ev')) return;
     const rb = t.closest<HTMLElement>('.rb[data-drop-res]'), dc = t.closest<HTMLElement>('.dcol[data-drop-day]');
     const mc = t.closest<HTMLElement>('.mc[data-day]');
-    if (mc && !t.closest('.mh, .me')) neueFreieBuchung(e.clientX, e.clientY, mc.dataset.day!, null, true);   // Monat: Uhrzeit wählbar
-    else if (rb) neueFreieBuchung(e.clientX, e.clientY, rb.dataset.dropRes!, null);
+    if (mc && !t.closest('.mh, .me')) void neueFreieBuchung(e.clientX, e.clientY, mc.dataset.day!, null, true);   // Monat: Uhrzeit wählbar
+    else if (rb) void neueFreieBuchung(e.clientX, e.clientY, rb.dataset.dropRes!, null);
     else if (dc) {
       const r = dc.getBoundingClientRect(), f = fensterVon(dc);
       const min = Math.floor((f.h0 * 60 + ((e.clientY - r.top) / r.height) * f.min) / 30) * 30;
-      neueFreieBuchung(e.clientX, e.clientY, dc.dataset.dropDay!, uhrzeit(Math.max(f.h0 * 60, Math.min(f.h1 * 60 - 30, min))));
+      void neueFreieBuchung(e.clientX, e.clientY, dc.dataset.dropDay!, uhrzeit(Math.max(f.h0 * 60, Math.min(f.h1 * 60 - 30, min))));
     }
   });
 
@@ -108,8 +109,8 @@ export function interaktionAnbinden(): void {
     const t = e.target as HTMLElement;
     const x = t.closest<HTMLElement>('[data-extern-zug]');
     if (x) {
-      // externer Termin: verschieben in Google/iCloud (nur Tag/Uhrzeit, Dauer bleibt)
-      zug = { aufgabe: null, buchung: null, frei: false, dauer: Number(x.dataset.dauer) || 60, versatz: 0, extern: x.dataset.externZug! };
+      // externer Termin: verschieben in Google/iCloud (Dauer bleibt; ganztägige bekommen im Raster die Standarddauer)
+      zug = { aufgabe: null, buchung: null, frei: false, dauer: Number(x.dataset.dauer) || standarddauer, versatz: 0, extern: x.dataset.externZug! };
       const spalte = x.closest<HTMLElement>('.dcol');
       if (spalte && x.classList.contains('ev')) zug.versatz = ((e.clientY - x.getBoundingClientRect().top) / spalte.getBoundingClientRect().height) * fensterVon(spalte).min;
       e.dataTransfer!.setData('text/plain', JSON.stringify(zug));
@@ -261,21 +262,30 @@ let pop: HTMLDivElement | null = null;
 function popZu(): void { pop?.remove(); pop = null; }
 document.addEventListener('mousedown', e => { if (pop && !(e.target as HTMLElement).closest('.pop, .uhrzeit-liste')) popZu(); });
 
-function neueFreieBuchung(x: number, y: number, datum: string, start: string | null, mitUhrzeit = false): void {
+/** Eintragefeld: Buchung ohne Aufgabe – oder, im Feld darunter gewählt, ein Termin direkt in Google/iCloud */
+async function neueFreieBuchung(x: number, y: number, datum: string, start: string | null, mitUhrzeit = false): Promise<void> {
   popZu();
-  pop = document.createElement('div');
-  pop.className = 'pop';
-  pop.style.left = `${Math.min(x, innerWidth - 300)}px`;
-  pop.style.top = `${Math.min(y, innerHeight - 110)}px`;
-  pop.innerHTML = mitUhrzeit
-    ? `<div class="muted" style="font-size:11px;margin-bottom:4px">${esc(relativ(datum, heute || datum))} · ohne Aufgabe · ohne Uhrzeit = Reservierung</div>
-      <div class="pop-zeile">${uhrzeitFeld('data-pop-zeit', null, 'Uhrzeit (leer = Reservierung)')}<input class="pop-titel" placeholder="Titel … (Dauer z. B. 90m am Ende)" /></div>
-      <div class="muted" style="font-size:11px;margin-top:4px"><kbd>↵</kbd> eintragen · <kbd>Esc</kbd> abbrechen</div>`
-    : `<div class="muted" style="font-size:11px;margin-bottom:4px">${start ? 'Termin' : 'Reservierung'} ${esc(relativ(datum, heute || datum))}${start ? ' ' + start : ''} · ohne Aufgabe</div>
-    <input class="pop-titel" placeholder="Titel … (Dauer z. B. 90m am Ende)" /><div class="muted" style="font-size:11px;margin-top:4px"><kbd>↵</kbd> eintragen · <kbd>Esc</kbd> abbrechen</div>`;
-  document.body.appendChild(pop);
-  const inp = pop.querySelector<HTMLInputElement>('input.pop-titel')!;
-  const zeitFeld = pop.querySelector<HTMLInputElement>('[data-pop-zeit]');
+  const ziele = (await body.einstellungen()).kalender.filter(k => k.schreibbar && k.sichtbar);
+  popZu();
+  const p = pop = document.createElement('div');
+  p.className = 'pop';
+  p.style.left = `${Math.min(x, innerWidth - 300)}px`;
+  p.style.top = `${Math.min(y, innerHeight - 150)}px`;
+  const titelFeld = '<input class="pop-titel" placeholder="Titel … (Dauer z. B. 90m am Ende)" />';
+  p.innerHTML = `<div class="muted" data-pop-kopf style="font-size:11px;margin-bottom:4px"></div>
+    ${mitUhrzeit ? `<div class="pop-zeile">${uhrzeitFeld('data-pop-zeit', null, 'Uhrzeit (leer = ohne Uhrzeit)')}${titelFeld}</div>` : titelFeld}
+    ${ziele.length ? `<div class="pop-ziel">${kalenderWahlHtml(ziele, RUNDBLICK)}</div>` : ''}
+    <div class="muted" style="font-size:11px;margin-top:4px"><kbd>↵</kbd> eintragen · <kbd>Esc</kbd> abbrechen</div>`;
+  document.body.appendChild(p);
+  const inp = p.querySelector<HTMLInputElement>('input.pop-titel')!;
+  const zeitFeld = p.querySelector<HTMLInputElement>('[data-pop-zeit]');
+  const ziel = () => p.querySelector<HTMLElement>('[data-kwahl]')?.dataset.wert ?? '';
+  const kopf = () => {
+    const tag = esc(relativ(datum, heute || datum)), ohne = ziel() ? 'ganztägig' : 'Reservierung';
+    p.querySelector('[data-pop-kopf]')!.innerHTML = mitUhrzeit ? `${tag} · ohne Uhrzeit = ${ohne}` : `${start ? 'Termin' : ohne === 'ganztägig' ? 'Ganztägig' : ohne} ${tag}${start ? ' ' + start : ''}${ziel() ? '' : ' · ohne Aufgabe'}`;
+  };
+  kopf();
+  kalenderWahlAnbinden(p, () => { kopf(); inp.focus(); });
   inp.focus();
   inp.addEventListener('keydown', async e => {
     if (e.key === 'Escape') popZu();
@@ -283,9 +293,11 @@ function neueFreieBuchung(x: number, y: number, datum: string, start: string | n
     let titel = inp.value.trim(), dauer: number | undefined;
     const m = titel.match(/\s(\d+(?:[.,]\d+)?)(h|m|min)$/);
     if (m) { dauer = Math.round(Number(m[1]!.replace(',', '.')) * (m[2] === 'h' ? 60 : 1)); titel = titel.slice(0, m.index); }
-    const zeit = zeitFeld ? (uhrzeitLesen(zeitFeld.value) || null) : start;
+    const zeit = zeitFeld ? (uhrzeitLesen(zeitFeld.value) || null) : start, kalenderId = ziel();
+    const text = `${zeit ? zeit + ' ' : ''}${titel}${dauer && (zeit || !kalenderId) ? ' · ' + dauerText(dauer) : ''}`;
     popZu();
-    pruefe(await body.buchungEintragen({ titel, datum, start: zeit, dauer }), `Eingetragen: ${zeit ? zeit + ' ' : ''}${titel}${dauer ? ' · ' + dauerText(dauer) : ''}`);
+    if (kalenderId) pruefe(await body.externAnlegen({ kalenderId, titel, datum, start: zeit, dauer }), `Eingetragen in ${ziele.find(k => k.id === kalenderId)!.name}: ${text}`);
+    else pruefe(await body.buchungEintragen({ titel, datum, start: zeit, dauer }), `Eingetragen: ${text}`);
   });
 }
 

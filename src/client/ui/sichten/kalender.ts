@@ -351,7 +351,7 @@ export const spiegelSymbol = (b: BuchungDto) => b.spiegel
 export const resHtml = (r: BuchungDto) =>
   `<div class="resv ${r.aufgabeId ? '' : 'frei'} ${r.abgeschlossen ? 'done' : ''}" draggable="true" data-booking="${r.id}"${r.aufgabeId ? ` data-task="${r.aufgabeId}"` : ''} title="${esc(`${r.aufgabeId ? '' : 'Freie '}Reservierung: ${r.titel} · ${dauerText(r.dauer)}${r.belegt ? '' : ' · belegt keine Kapazität'}`)}"><b>${dauerText(r.dauer).replace(' ', '')}</b>${herkunft(r)}<span>${esc(r.titel)}</span></div>`;
 
-const ganztags = (t: Tag) => t.extern.filter(x => x.start === null).map(x => `<div class="ext-ganz" data-extern="${esc(x.id)}" data-datum="${x.datum}" style="background:${x.farbe}" title="${esc(`${x.titel} · ganztägig · ${x.kalender}`)}">${esc(x.titel)}</div>`).join('');
+const ganztags = (t: Tag) => t.extern.filter(x => x.start === null).map(x => `<div class="ext-ganz" data-extern="${esc(x.id)}" data-datum="${x.datum}"${externZiehbar(x)} style="background:${x.farbe}" title="${esc(`${x.titel} · ganztägig · ${x.kalender}`)}">${esc(x.titel)}</div>`).join('');
 
 function fristMarke(t: Tag): string {
   if (!t.fristen.length) return '';
@@ -415,7 +415,7 @@ function monatsRaster(z: Zeitraum, tage: Tag[], anker: string, dichte: Dichte, w
     const farbe = (e: Ev) => (e.b ? (e.b.aufgabeId ? 'var(--own)' : 'var(--free)') : e.x!.farbe);
     const punkte = ev.map(e => `<i style="top:${Math.min(100, Math.max(0, pct(e.s)))}%;background:${farbe(e)}" title="${esc(`${uhrzeit(e.s)} ${e.titel}`)}"></i>`).join('');
     const eintraege = [
-      ...t.extern.filter(x => x.start === null).map(x => `<div class="me ganz" data-extern="${esc(x.id)}" data-datum="${x.datum}" style="--kf:${x.farbe}" title="${esc(`${x.titel} · ganztägig · ${x.kalender}`)}"><span class="tt">${esc(x.titel)}</span></div>`),
+      ...t.extern.filter(x => x.start === null).map(x => `<div class="me ganz" data-extern="${esc(x.id)}" data-datum="${x.datum}"${externZiehbar(x)} style="--kf:${x.farbe}" title="${esc(`${x.titel} · ganztägig · ${x.kalender}`)}"><span class="tt">${esc(x.titel)}</span></div>`),
       ...t.reservierungen.map(r => `<div class="me res ${r.aufgabeId ? '' : 'frei'} ${r.abgeschlossen ? 'done' : ''}" draggable="true" data-booking="${r.id}"${r.aufgabeId ? ` data-task="${r.aufgabeId}"` : ''} title="${esc(`Reservierung ${dauerText(r.dauer)}: ${r.titel}`)}"><span class="zt">${dauerText(r.dauer).replace(' ', '')}</span>${herkunft(r)}<span class="tt">${esc(r.titel)}</span></div>`),
       ...ev.map(e => e.b
         ? `<div class="me term ${e.b.aufgabeId ? 'own' : 'frei'} ${e.b.abgeschlossen ? 'done' : ''}" draggable="true" data-booking="${e.b.id}"${e.b.aufgabeId ? ` data-task="${e.b.aufgabeId}"` : ''} style="--kf:${farbe(e)}" title="${esc(`${uhrzeit(e.s)}–${uhrzeit(e.e)} ${e.titel}`)}"><span class="zt">${uhrzeit(e.s)}</span>${herkunft(e.b)}<span class="tt">${esc(e.titel)}</span></div>`
@@ -483,5 +483,5 @@ function agendaMini(z: Zeitraum): string {
   </div>`;
 }
 
-/** externe Termine mit Uhrzeit in beschreibbaren Kalendern lassen sich ziehen (verschieben in Google/iCloud) */
-const externZiehbar = (x: ExternDto) => (x.loeschbar && x.start !== null ? ` draggable="true" data-extern-zug="${esc(x.id)}" data-dauer="${x.ende! - x.start}"` : '');
+/** externe Termine in beschreibbaren Kalendern lassen sich ziehen (verschieben in Google/iCloud); ganztägige ohne Dauer → Standarddauer, wenn sie ins Raster gezogen werden */
+const externZiehbar = (x: ExternDto) => (x.loeschbar ? ` draggable="true" data-extern-zug="${esc(x.id)}" data-dauer="${x.start === null ? '' : x.dauer}"` : '');

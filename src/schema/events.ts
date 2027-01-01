@@ -1,17 +1,20 @@
 // Application state schema: die Events des Domain state.
 // Events werden nie umgeschrieben. Ändert sich ein Format, wird beim Lesen hochgerechnet (Upcaster).
+import type { TerminAenderung, TerminNeu } from './extern';
 import type { Datum, Id, KategorieId, Minuten, Uhrzeit, Wiederholung, Wochentag } from './werte';
 
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 /**
  * Schema-Version je Event-Typ: Jedes Event trägt die Version, die man mindestens kennen muss, um es richtig zu verstehen.
  * Ältere Apps überspringen nur diese Events (und melden „bitte aktualisieren“), alles andere lesen sie weiter.
  * 2: Wiederholungen (eine ältere App würde nach dem Weiterspringen die alte Frist zeigen).
+ * 3: Terminaufträge (externen Termin anlegen/ändern) – ältere Macs könnten sie nicht ausführen.
  */
 const AB_VERSION: Partial<Record<string, number>> = {
   WiederholungGesetzt: 2, WiederholungAufgehoben: 2, WiederholungErledigt: 2,
   KalenderauftragErteilt: 2, KalenderauftragErledigt: 2,
+  TerminauftragErteilt: 3,
 };
 export const schemaVon = (typ: string): number => AB_VERSION[typ] ?? 1;
 
@@ -82,6 +85,14 @@ export type DomainEvent =
       termin?: { terminId: string; uid?: string; titel: string; datum: Datum; start: Uhrzeit | null; dauer: Minuten };
       /** verschieben: wohin */
       ziel?: { datum: Datum; start: Uhrzeit; dauer: Minuten };
+    }>
+  /** wie KalenderauftragErteilt: externen Termin anlegen (neu) oder ändern (termin + aenderung); erledigt per KalenderauftragErledigt */
+  | E<'TerminauftragErteilt', {
+      auftragId: Id; art: 'anlegen' | 'aendern';
+      kalender: { id: string; name: string; konto: string };
+      termin?: { terminId: string; uid?: string; titel: string; datum: Datum; start: Uhrzeit | null; dauer: Minuten };
+      aenderung?: TerminAenderung;
+      neu?: TerminNeu;
     }>
   | E<'KalenderauftragErledigt', { auftragId: Id; ok: boolean; meldung: string; geraet: string }>
   // ---- Notizen (Logbuch): nur Text, Tags, Bilder und ein Tag; quasi schon erledigt

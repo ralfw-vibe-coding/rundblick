@@ -24,6 +24,6 @@ export function ablageKalender(ablage: KalenderAblage, frisch = 5000): Kalenderq
     kalender: async () => (await holen())?.kalender ?? [],
     termine: async (von, bis) => ((await holen())?.termine ?? []).filter(t => t.datum >= von && t.datum <= bis),
     beiAenderung: () => () => {},
-    terminAnlegen: NICHT, terminAendern: NICHT, terminLoeschen: NICHT, vorkommenLoeschen: NICHT, vorkommenVerschieben: NICHT, terminLesen: NICHT,
+    terminAnlegen: NICHT, terminAendern: NICHT, terminLoeschen: NICHT, vorkommenLoeschen: NICHT, vorkommenAendern: NICHT, terminLesen: NICHT,
   };
 }

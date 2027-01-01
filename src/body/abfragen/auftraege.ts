@@ -1,7 +1,8 @@
 // Pure Funktionen: offene Kalender-Aufträge in die Anzeige einrechnen – was beauftragt ist, erscheint schon so,
 // wie es werden soll (verschoben, gelöscht, gespiegelt), mit Kennzeichen „wartet“.
 import type { KalenderauftragZ } from '../../domain/interface';
-import type { ExternerTermin, KalenderInfo } from '../../schema/extern';
+import { geaendert, stammId, tageVon } from '../../basis/extern';
+import type { ExternerTermin, KalenderInfo, TerminAenderung, TerminNeu } from '../../schema/extern';
 
 export type AuftragKontext = {
   /** Buchungen, deren Spiegeln beauftragt, aber noch nicht erledigt ist → Zielkalender */
@@ -27,16 +28,32 @@ export function auftragKontext(auftraege: KalenderauftragZ[], kalender: Kalender
 }
 
 const gleich = (t: ExternerTermin, v: NonNullable<KalenderauftragZ['termin']>) =>
-  t.id === v.terminId || (!!v.uid && t.uid === v.uid && t.datum === v.datum && t.start === v.start);
+  (!!v.terminId && stammId(t.id) === stammId(v.terminId)) || (!!v.uid && t.uid === v.uid && (t.start ? t.datum === v.datum && t.start === v.start : !v.start));
 
-/** externe Termine mit offenen Aufträgen: Gelöschtes fehlt, Verschobenes steht am neuen Platz (wartet = true) */
-export function mitAuftraegen(termine: ExternerTermin[], auftraege: KalenderauftragZ[]): (ExternerTermin & { wartet?: boolean })[] {
-  const o = offen(auftraege).filter(a => a.termin && a.art !== 'spiegeln');
+/** externer Termin mit offenem Auftrag (auftrag = dessen Kennung) */
+export type ExternAnzeige = ExternerTermin & { wartet?: boolean; auftrag?: string };
+
+/** Änderung eines Auftrags; „verschieben“ stammt von älteren Versionen – dort war die Dauer auf den Tag gekürzt, deshalb nur mitgeben, wenn sie sich ändert */
+export const aenderungVon = (a: KalenderauftragZ): TerminAenderung =>
+  a.aenderung ?? (a.ziel ? { zeit: { datum: a.ziel.datum, start: a.ziel.start, ...(a.ziel.dauer !== a.termin?.dauer ? { dauer: a.ziel.dauer } : {}) } } : {});
+
+/** noch nicht angelegter Termin eines Auftrags „anlegen“ */
+export const ausAuftrag = (auftragId: string, kalenderId: string, n: TerminNeu): ExternerTermin =>
+  ({ id: `neu:${auftragId}`, kalenderId, titel: n.titel, notiz: n.notiz, ort: n.ort ?? '', datum: n.datum, start: n.start, dauer: n.dauer, ...(n.start ? {} : { erster: n.datum, tage: n.tage ?? 1 }) });
+
+/** externe Termine mit offenen Aufträgen: Gelöschtes fehlt, Geändertes und Neues steht schon da (wartet = true) */
+export function mitAuftraegen(termine: ExternerTermin[], auftraege: KalenderauftragZ[]): ExternAnzeige[] {
+  const o = offen(auftraege).filter(a => a.art !== 'spiegeln');
   if (!o.length) return termine;
-  return termine.flatMap(t => {
-    const a = [...o].reverse().find(x => gleich(t, x.termin!));
+  const wartend = (t: ExternerTermin, a: KalenderauftragZ): ExternAnzeige[] => tageVon(t).map(x => ({ ...x, wartet: true, auftrag: a.auftragId }));
+  const erledigt = new Set<string>();
+  const da = termine.flatMap((t): ExternAnzeige[] => {
+    const a = [...o].reverse().find(x => x.termin && gleich(t, x.termin));
     if (!a) return [t];
-    if (a.art === 'loeschen') return [];
-    return [{ ...t, datum: a.ziel!.datum, start: a.ziel!.start, dauer: a.ziel!.dauer, wartet: true }];
+    // mehrtägige haben je Tag einen Eintrag – den geänderten Termin nur einmal (mit all seinen Tagen) einsetzen
+    if (a.art === 'loeschen' || erledigt.has(a.auftragId)) return [];
+    erledigt.add(a.auftragId);
+    return wartend(geaendert(t, aenderungVon(a)), a);
   });
+  return [...da, ...o.flatMap(a => (a.art === 'anlegen' ? wartend(ausAuftrag(a.auftragId, a.kalender.id, a.neu!), a) : []))];
 }

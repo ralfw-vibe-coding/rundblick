@@ -1,6 +1,6 @@
 // Provider für externe Kalender (zuerst: EventKit über einen Swift-Helfer).
-import type { ExternerTermin, KalenderInfo, KalenderStand, KalenderZugriff, TerminDaten, Vorkommen } from '../../schema/extern';
-import type { Datum, Minuten, Uhrzeit } from '../../schema/werte';
+import type { ExternerTermin, KalenderInfo, KalenderStand, KalenderZugriff, TerminAenderung, TerminDaten, TerminNeu, Vorkommen } from '../../schema/extern';
+import type { Datum } from '../../schema/werte';
 
 export interface Kalenderquelle {
   /**
@@ -19,16 +19,16 @@ export interface Kalenderquelle {
   /** Das System meldet Änderungen an Kalendern (z. B. iCloud-Sync) */
   beiAenderung(cb: () => void): () => void;
   // ---- Spiegelung (nur Termine)
-  /** legt einen Termin an und liefert ihn mit seiner UID */
-  terminAnlegen(kalenderId: string, t: TerminDaten): Promise<ExternerTermin>;
+  /** legt einen Termin an (start null = ganztägig) und liefert ihn mit seiner UID */
+  terminAnlegen(kalenderId: string, t: TerminNeu): Promise<ExternerTermin>;
   /** ändert den Termin mit dieser UID; null = nicht (mehr) gefunden */
   terminAendern(uid: string, t: TerminDaten): Promise<ExternerTermin | null>;
   /** löscht den Termin; false = war nicht (mehr) da */
   terminLoeschen(uid: string): Promise<boolean>;
   /** löscht genau dieses Vorkommen (per terminId, sonst per uid + Datum/Beginn; bei Serien nur diesen Termin); false = nicht (mehr) gefunden */
   vorkommenLoeschen(v: Vorkommen): Promise<boolean>;
-  /** verschiebt genau dieses Vorkommen (neuer Tag, Beginn, Dauer; Inhalt bleibt); null = nicht (mehr) gefunden */
-  vorkommenVerschieben(v: Vorkommen, z: { datum: Datum; start: Uhrzeit; dauer: Minuten }): Promise<ExternerTermin | null>;
+  /** ändert genau dieses Vorkommen – nur die angegebenen Felder; null = nicht (mehr) gefunden */
+  vorkommenAendern(v: Vorkommen, a: TerminAenderung): Promise<ExternerTermin | null>;
   /** liest einen Termin per UID (auch außerhalb des zwischengespeicherten Zeitraums); null = gelöscht */
   terminLesen(uid: string): Promise<ExternerTermin | null>;
 }

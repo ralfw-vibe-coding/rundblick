@@ -42,10 +42,32 @@ let zeitFormat: DateFormatter = { let f = DateFormatter(); f.locale = Locale(ide
 
 let isoFormat: ISO8601DateFormatter = ISO8601DateFormatter()
 
-/** Kennung beim Anbieter (iCloud/Google) – geräteübergreifend gleich; Ersatz: lokale Kennung */
-func uid(_ e: EKEvent) -> String { e.calendarItemExternalIdentifier ?? e.calendarItemIdentifier }
+/** Kennung des Eintrags beim Anbieter (iCloud/Google) – geräteübergreifend gleich; Ersatz: lokale Kennung.
+ *  Alle Vorkommen einer Serie teilen sie (einzeln geänderte tragen teils den Zusatz „/RID=…“, der hier wegfällt). */
+func basisUid(_ e: EKEvent) -> String {
+  let u = e.calendarItemExternalIdentifier ?? e.calendarItemIdentifier
+  if let r = u.range(of: "/RID=") { return String(u[..<r.lowerBound]) }
+  return u
+}
+let VORKOMMEN = "#vorkommen="
+/** Kennung genau dieses Termins: bei Serien ergänzt um den ursprünglichen Beginn des Vorkommens – der bleibt,
+ *  auch wenn das Vorkommen verschoben wird. So trifft eine Verknüpfung nie einen anderen Termin der Serie. */
+func uid(_ e: EKEvent) -> String {
+  guard e.hasRecurrenceRules || e.isDetached, let o = e.occurrenceDate else { return e.calendarItemExternalIdentifier ?? e.calendarItemIdentifier }
+  return "\(basisUid(e))\(VORKOMMEN)\(Int(o.timeIntervalSince1970))"
+}
 
 func finde(_ u: String) -> EKEvent? {
+  if let r = u.range(of: VORKOMMEN), let sek = Double(u[r.upperBound...]) {
+    let basis = String(u[..<r.lowerBound]), o = Date(timeIntervalSince1970: sek)
+    let passt = { (e: EKEvent) in uid(e) == u }
+    // meist liegt das Vorkommen noch an seinem Tag, sonst wurde es verschoben: bis zu einem Jahr darum herum suchen
+    for tage in [2.0, 370.0] {
+      let p = store.predicateForEvents(withStart: o.addingTimeInterval(-tage * 86400), end: o.addingTimeInterval(tage * 86400), calendars: nil)
+      if let e = store.events(matching: p).first(where: passt) { return e }
+    }
+    return store.calendarItems(withExternalIdentifier: basis).compactMap({ $0 as? EKEvent }).first(where: { $0.isDetached && passt($0) })
+  }
   if let e = store.calendarItems(withExternalIdentifier: u).compactMap({ $0 as? EKEvent }).first { return e }
   return store.calendarItem(withIdentifier: u) as? EKEvent
 }
@@ -63,30 +85,60 @@ func vorkommen(_ a: [String: Any]) -> EKEvent? {
   let beginn = a["beginn"] as? String
   let p = store.predicateForEvents(withStart: t0, end: t1, calendars: nil)
   return store.events(matching: p).first(where: { e in
-    guard uid(e) == u, let s = e.startDate else { return false }
+    guard uid(e) == u || basisUid(e) == u, let s = e.startDate else { return false }
     return beginn == nil ? e.isAllDay : (!e.isAllDay && tagFormat.string(from: s) == tag && zeitFormat.string(from: s) == beginn)
   })
 }
 
-func eintrag(_ e: EKEvent) -> [String: Any] {
-  let s = e.startDate ?? Date(), en = e.endDate ?? s
-  return ["id": "\(e.calendarItemIdentifier)@\(Int(s.timeIntervalSince1970))", "kalenderId": e.calendar.calendarIdentifier, "titel": e.title ?? "",
-          "datum": tagFormat.string(from: s), "start": e.isAllDay ? NSNull() : zeitFormat.string(from: s) as Any,
-          "dauer": e.isAllDay ? 0 : max(0, Int(en.timeIntervalSince(s) / 60)), "ort": e.location ?? "",
-          "uid": uid(e), "notiz": e.notes ?? "", "geaendert": e.lastModifiedDate.map { isoFormat.string(from: $0) } ?? NSNull(), "serie": e.hasRecurrenceRules]
+/** Anzahl der Tage eines ganztägigen Termins */
+func ganzeTage(_ e: EKEvent) -> Int {
+  guard let s = e.startDate, let en = e.endDate else { return 1 }
+  var n = 0, t = Calendar.current.startOfDay(for: s)
+  while t < en && n < 1000 { n += 1; t = Calendar.current.date(byAdding: .day, value: 1, to: t)! }
+  return max(1, n)
 }
 
-/** Setzt Titel, Notiz, Beginn und Dauer (Termin mit Uhrzeit) */
+func eintrag(_ e: EKEvent) -> [String: Any] {
+  let s = e.startDate ?? Date(), en = e.endDate ?? s
+  var r: [String: Any] = ["id": "\(e.calendarItemIdentifier)@\(Int(s.timeIntervalSince1970))", "kalenderId": e.calendar.calendarIdentifier, "titel": e.title ?? "",
+          "datum": tagFormat.string(from: s), "start": e.isAllDay ? NSNull() : zeitFormat.string(from: s) as Any,
+          "dauer": e.isAllDay ? 0 : max(0, Int(en.timeIntervalSince(s) / 60)), "ort": e.location ?? "",
+          "uid": uid(e), "notiz": e.notes ?? "", "geaendert": e.lastModifiedDate.map { isoFormat.string(from: $0) } ?? NSNull(), "serie": e.hasRecurrenceRules || e.isDetached]
+  if e.isAllDay { r["erster"] = tagFormat.string(from: s); r["tage"] = ganzeTage(e) }
+  return r
+}
+
+/** Setzt Tag und Zeit. start = nil: ganztägig über „tage“ Tage. Fehlt dauer bzw. tage, bleibt die bisherige Länge. */
+func setzeZeit(_ e: EKEvent, datum: String, start: String?, dauer: Int?, tage: Int?) -> Bool {
+  guard let tag = tagFormat.date(from: datum) else { return false }
+  if let start = start {
+    let teile = start.split(separator: ":").compactMap { Int($0) }
+    guard teile.count == 2, let beginn = Calendar.current.date(bySettingHour: teile[0], minute: teile[1], second: 0, of: tag) else { return false }
+    var laenge = 3600.0
+    if let d = dauer { laenge = Double(d) * 60 } else if !e.isAllDay, let s = e.startDate, let en = e.endDate { laenge = en.timeIntervalSince(s) }
+    e.isAllDay = false
+    e.startDate = beginn
+    e.endDate = beginn.addingTimeInterval(laenge)
+  } else {
+    let n = tage ?? (e.isAllDay ? ganzeTage(e) : 1)
+    let beginn = Calendar.current.startOfDay(for: tag)
+    guard n > 0, let letzter = Calendar.current.date(byAdding: .day, value: n - 1, to: beginn),
+          let ende = Calendar.current.date(bySettingHour: 23, minute: 59, second: 59, of: letzter) else { return false }
+    e.isAllDay = true
+    e.startDate = beginn
+    e.endDate = ende
+  }
+  return true
+}
+
+/** Setzt Inhalt und Zeit eines neuen oder gespiegelten Termins (ohne start: ganztägig; ort nur, wenn angegeben) */
 func setze(_ e: EKEvent, _ a: [String: Any]) -> Bool {
-  guard let datum = a["datum"] as? String, let start = a["start"] as? String, let tag = tagFormat.date(from: datum) else { return false }
-  let teile = start.split(separator: ":").compactMap { Int($0) }
-  guard teile.count == 2, let beginn = Calendar.current.date(bySettingHour: teile[0], minute: teile[1], second: 0, of: tag) else { return false }
+  guard let datum = a["datum"] as? String else { return false }
   e.title = a["titel"] as? String ?? e.title
   e.notes = a["notiz"] as? String ?? e.notes
-  e.isAllDay = false
-  e.startDate = beginn
-  e.endDate = beginn.addingTimeInterval(Double((a["dauer"] as? Int) ?? 60) * 60)
-  return true
+  if let ort = a["ort"] as? String { e.location = ort.isEmpty ? nil : ort }
+  let start = a["start"] as? String
+  return setzeZeit(e, datum: datum, start: start, dauer: (a["dauer"] as? Int) ?? 60, tage: a["tage"] as? Int)
 }
 
 func hex(_ c: CGColor?) -> String {
@@ -117,15 +169,17 @@ func termine(von: String, bis: String) -> [[String: Any]] {
       if e.isAllDay {
         // ganztägig: ein Eintrag pro Tag
         var t = Calendar.current.startOfDay(for: s)
+        var eintragTag = eintrag(e)
         while t < en && t < ende {
-          if t >= start { ergebnis.append(["id": "\(id)#\(tagFormat.string(from: t))", "kalenderId": e.calendar.calendarIdentifier, "titel": e.title ?? "", "datum": tagFormat.string(from: t), "start": NSNull(), "dauer": 0, "ort": e.location ?? "", "serie": e.hasRecurrenceRules]) }
+          if t >= start {
+            eintragTag["id"] = "\(id)#\(tagFormat.string(from: t))"; eintragTag["datum"] = tagFormat.string(from: t)
+            ergebnis.append(eintragTag)
+          }
           t = Calendar.current.date(byAdding: .day, value: 1, to: t)!
         }
       } else {
-        let tagEnde = Calendar.current.date(byAdding: .day, value: 1, to: Calendar.current.startOfDay(for: s))!
-        let dauer = max(0, Int(min(en, tagEnde).timeIntervalSince(s) / 60))
-        ergebnis.append(["id": id, "kalenderId": e.calendar.calendarIdentifier, "titel": e.title ?? "", "datum": tagFormat.string(from: s), "start": zeitFormat.string(from: s), "dauer": dauer, "ort": e.location ?? "",
-                         "uid": uid(e), "notiz": e.notes ?? "", "geaendert": e.lastModifiedDate.map { isoFormat.string(from: $0) } ?? NSNull(), "serie": e.hasRecurrenceRules])
+        // volle Dauer, auch über Mitternacht – die Anzeige kürzt selbst auf den Tag
+        ergebnis.append(eintrag(e))
       }
     }
     a = b
@@ -177,17 +231,20 @@ func bearbeite(_ zeile: String) {
     guard let e = vorkommen(anfrage) else { sende(["id": id, "ok": true, "daten": false]); return }
     do { try store.remove(e, span: .thisEvent, commit: true); sende(["id": id, "ok": true, "daten": true]) }
     catch { sende(["id": id, "ok": false, "fehler": error.localizedDescription]) }
-  case "verschieben":
-    // genau dieses Vorkommen auf neuen Tag/Beginn/Dauer setzen (Titel und Notiz bleiben)
+  case "bearbeiten":
+    // genau dieses Vorkommen ändern – nur die angegebenen Felder (titel, notiz, ort, zeit); alles andere bleibt
     guard let e = vorkommen(anfrage) else { sende(["id": id, "ok": true, "daten": NSNull()]); return }
-    guard let datum = anfrage["datum"] as? String, let start = anfrage["start"] as? String, let tag = tagFormat.date(from: datum) else { sende(["id": id, "ok": false, "fehler": "Datum/Uhrzeit ungültig"]); return }
-    let teile = start.split(separator: ":").compactMap { Int($0) }
-    guard teile.count == 2, let beginn = Calendar.current.date(bySettingHour: teile[0], minute: teile[1], second: 0, of: tag) else { sende(["id": id, "ok": false, "fehler": "Datum/Uhrzeit ungültig"]); return }
-    e.isAllDay = false
-    e.startDate = beginn
-    e.endDate = beginn.addingTimeInterval(Double((anfrage["dauer"] as? Int) ?? 60) * 60)
+    let x = anfrage["aenderung"] as? [String: Any] ?? [:]
+    if let t = x["titel"] as? String { e.title = t }
+    if let n = x["notiz"] as? String { e.notes = n.isEmpty ? nil : n }
+    if let o = x["ort"] as? String { e.location = o.isEmpty ? nil : o }
+    if let z = x["zeit"] as? [String: Any] {
+      guard let datum = z["datum"] as? String, setzeZeit(e, datum: datum, start: z["start"] as? String, dauer: z["dauer"] as? Int, tage: z["tage"] as? Int) else {
+        store.reset(); sende(["id": id, "ok": false, "fehler": "Datum/Uhrzeit ungültig"]); return
+      }
+    }
     do { try store.save(e, span: .thisEvent, commit: true); sende(["id": id, "ok": true, "daten": eintrag(e)]) }
-    catch { sende(["id": id, "ok": false, "fehler": error.localizedDescription]) }
+    catch { store.reset(); sende(["id": id, "ok": false, "fehler": error.localizedDescription]) }
   case "lesen":
     guard let u = anfrage["uid"] as? String, let e = finde(u) else { sende(["id": id, "ok": true, "daten": NSNull()]); return }
     sende(["id": id, "ok": true, "daten": eintrag(e)])

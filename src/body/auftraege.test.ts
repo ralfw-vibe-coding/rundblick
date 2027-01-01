@@ -78,7 +78,7 @@ describe('Kalender aus der Ablage', () => {
   it('Verschieben und Löschen externer Termine vom Phone; ein neuer Auftrag ersetzt den offenen', async () => {
     await beide();
     const jf = (await tag(phone, '2026-11-16')).extern.find(e => e.titel === 'Jour fixe')!;
-    expect(await phone.externVerschieben({ externId: jf.id, datum: '2026-11-17', start: '14:00' })).toEqual({ ok: true, ids: { externId: jf.id } });
+    expect(await phone.externVerschieben({ externId: jf.id, datum: '2026-11-17', start: '14:00' })).toEqual({ ok: true, ids: { externId: jf.id, datum: '2026-11-17' } });
     expect(await phone.externVerschieben({ externId: jf.id, datum: '2026-11-17', start: '15:00' })).toMatchObject({ ok: true });
     expect((await tag(phone, '2026-11-16')).extern.some(e => e.titel === 'Jour fixe')).toBe(false);
     expect((await tag(phone, '2026-11-17')).extern.find(e => e.titel === 'Jour fixe')).toMatchObject({ start: 15 * 60, wartet: true });

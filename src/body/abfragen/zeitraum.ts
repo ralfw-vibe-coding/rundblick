@@ -45,7 +45,7 @@ export function zeitraum(x: ZeitraumEingabe): Zeitraum {
       const s = t.start ? minuten(t.start) : null;
       return {
         id: t.id, kalender: k?.name ?? '?', konto: k?.konto ?? '', farbe: k?.farbe ?? '#888888', titel: t.titel,
-        start: s, ende: s === null ? null : s + t.dauer, belegt: einst(t.kalenderId).belegt, ort: t.ort, notiz: t.notiz ?? '', datum: t.datum,
+        start: s, ende: s === null ? null : Math.min(24 * 60, s + t.dauer), dauer: t.dauer, erster: t.erster ?? t.datum, tage: t.start ? 0 : t.tage ?? 1, belegt: einst(t.kalenderId).belegt, ort: t.ort, notiz: t.notiz ?? '', datum: t.datum,
         loeschbar: k?.schreibbar !== false, serie: t.serie === true, ...(t.wartet ? { wartet: true } : {}),
       };
     }).sort((a, b) => (a.start ?? -1) - (b.start ?? -1));

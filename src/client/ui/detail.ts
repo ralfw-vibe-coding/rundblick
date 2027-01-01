@@ -2,7 +2,7 @@
 // Jede Feldänderung wird sofort als Command an den Body geschickt.
 // Kopf: [Abschließen-Kreis] Titel … [Archiv] [Mülleimer] [×]
 import { wiederholungFelder, wiederholungFreigeben, wiederholungLesen } from '../wiederholung';
-import { dauerText, kurz, plusTage, uhrzeit, WT, wochentag } from '../../basis/datum';
+import { dauerText, differenz, kurz, plusTage, uhrzeit, WT, wochentag } from '../../basis/datum';
 import type { AufgabeDetails } from '../../body/interface';
 import { body } from './body';
 import { buchungArt, ICON, kapazitaetsBalken, muellKnopf, statusPunkt } from './bausteine';
@@ -238,46 +238,65 @@ export async function buchungOeffnen(id: string): Promise<void> {
 }
 
 // ---------- Externer Termin (Google/iCloud) ----------
-// Nur lesen; von Hand lässt sich daraus eine Aufgabe machen (die Buchung bleibt mit dem Termin verknüpft).
-// Löschen (zweistufig) entfernt ihn im Google-/iCloud-Kalender – bei Serien nur dieses Vorkommen.
+// In beschreibbaren Kalendern bearbeitbar: Titel, ganztägig/Uhrzeit, Datum, Dauer, Ort, Notiz – bei Serien nur dieses Vorkommen.
+// Von Hand lässt sich daraus eine Aufgabe machen (die Buchung bleibt mit dem Termin verknüpft); der Mülleimer löscht ihn im Kalender.
 export async function externOeffnen(externId: string, datum: string): Promise<void> {
   const z = await body.zeitraum({ von: datum, bis: datum });
   const x = z.tage[0]?.extern.find(e => e.id === externId);
   if (!x) { schliessen(); return; }
   aktuell = null;
-  const s = el();
-  const zeit = x.start === null ? 'ganztägig' : `${uhrzeit(x.start)}–${uhrzeit(x.ende!)}`;
-  // verschieben: nur Termine mit Uhrzeit in beschreibbaren Kalendern (bei Serien nur dieses Vorkommen)
-  const verschiebbar = x.loeschbar && x.start !== null, dauer = x.start === null ? 0 : x.ende! - x.start;
-  s.innerHTML = `<div class="dh"><span class="lk gross" style="--kf:${x.farbe}" title="${esc(x.kalender)}">${I.tag}</span><div class="titel-input" style="flex:1">${esc(x.titel)}</div>${x.loeschbar ? muellKnopf('externLoeschen', x.serie ? `Nur diesen Termin der Serie in „${x.kalender}“ löschen` : `Termin in „${x.kalender}“ löschen`, externId) : ''}${knopf('zu', ICON.zu, 'Schließen (Esc)')}</div>
+  const s = el(), frei = x.loeschbar, ganz = x.start === null;
+  const letzter = plusTage(x.erster, Math.max(1, x.tage) - 1);
+  const wann = ganz ? `${WT[wochentag(x.erster)]} ${kurz(x.erster)}${x.tage > 1 ? ` – ${WT[wochentag(letzter)]} ${kurz(letzter)}` : ''} · ganztägig`
+    : `${WT[wochentag(x.datum)]} ${kurz(x.datum)} · ${uhrzeit(x.start!)}–${uhrzeit((x.start! + x.dauer) % 1440)}`;
+  const zeit = !frei ? feld('Wann', `<div>${wann}</div>`) : `
+      <label class="ganz-wahl"><input type="checkbox" data-x="ganz" ${ganz ? 'checked' : ''}> ganztägig</label>
+      <div class="fld-grid">${ganz
+        ? `${feld('Erster Tag', `<input type="date" data-x="datum" value="${x.erster}">`)}${feld('Letzter Tag', `<input type="date" data-x="bis" min="${x.erster}" value="${letzter}">`)}`
+        : `${feld('Datum', `<input type="date" data-x="datum" value="${x.datum}">`)}${feld('Uhrzeit', uhrzeitFeld('data-x="start"', uhrzeit(x.start!)))}`}</div>
+      ${ganz ? '' : feld('Dauer', `<select data-x="dauer">${[...new Set([15, 30, 45, 60, 90, 120, 180, 240, 300, 360, 480, x.dauer])].sort((a, b) => a - b).map(m => `<option value="${m}" ${m === x.dauer ? 'selected' : ''}>${dauerText(m)}</option>`).join('')}</select>`)}`;
+  s.innerHTML = `<div class="dh"><span class="lk gross" style="--kf:${x.farbe}" title="${esc(x.kalender)}">${I.tag}</span>${frei ? `<input class="titel-input" data-x="titel" value="${esc(x.titel)}">` : `<div class="titel-input" style="flex:1">${esc(x.titel)}</div>`}${frei ? muellKnopf('externLoeschen', x.serie ? `Nur diesen Termin der Serie in „${x.kalender}“ löschen` : `Termin in „${x.kalender}“ löschen`, externId) : ''}${knopf('zu', ICON.zu, 'Schließen (Esc)')}</div>
     <div class="db">
-      <div class="fld-grid">
-        ${verschiebbar ? `${feld('Datum', `<input type="date" data-x="datum" value="${x.datum}">`)}${feld('Uhrzeit', uhrzeitFeld('data-x="start"', uhrzeit(x.start!)))}` : feld('Wann', `<div>${WT[wochentag(x.datum)]} ${kurz(x.datum)} · ${zeit}</div>`)}
-        ${feld('Kalender', `<div><span class="sdot" style="background:${x.farbe}"></span> ${esc(x.kalender)}${x.konto ? ` · ${esc(x.konto)}` : ''}</div>`)}
-      </div>
-      ${verschiebbar ? feld('Dauer', `<select data-x="dauer">${[...new Set([15, 30, 45, 60, 90, 120, 180, 240, 300, 360, 480, dauer])].sort((a, b) => a - b).map(m => `<option value="${m}" ${m === dauer ? 'selected' : ''}>${dauerText(m)}</option>`).join('')}</select>`) : ''}
-      ${x.ort ? feld('Ort', `<div>${esc(x.ort)}</div>`) : ''}
-      ${x.notiz ? feld('Notiz', `<div style="white-space:pre-wrap">${esc(x.notiz)}</div>`) : ''}
-      <div class="muted" style="font-size:12px;line-height:1.5">Externer Termin – ${verschiebbar ? `Datum, Uhrzeit und Dauer ändern ihn direkt im Kalender (auch per Ziehen im Kalender)${x.serie ? ', bei einer Serie nur diesen Termin' : ''}; Titel und Notiz bearbeitest du in der Kalender-App` : 'bearbeitet wird er in der Kalender-App'}${x.loeschbar ? `; der Mülleimer löscht ihn dort${x.serie ? ' (nur diesen Termin der Serie)' : ''}` : ' (Kalender ist schreibgeschützt)'}. ${x.start === null ? 'Ganztägige Termine lassen sich nicht übernehmen.' : 'Wird eine Aufgabe daraus, bleibt ihre Buchung mit diesem Termin verknüpft (Änderungen gehen in beide Richtungen).'}</div>
+      ${zeit}
+      ${feld('Kalender', `<div><span class="sdot" style="background:${x.farbe}"></span> ${esc(x.kalender)}${x.konto ? ` · ${esc(x.konto)}` : ''}</div>`)}
+      ${frei ? feld('Ort', `<input type="text" data-x="ort" value="${esc(x.ort)}">`) : x.ort ? feld('Ort', `<div>${esc(x.ort)}</div>`) : ''}
+      ${frei ? feld('Notiz', `<textarea data-x="notiz" rows="6">${esc(x.notiz)}</textarea>`) : x.notiz ? feld('Notiz', `<div style="white-space:pre-wrap">${esc(x.notiz)}</div>`) : ''}
+      <div class="muted" style="font-size:12px;line-height:1.5">${!frei ? 'Externer Termin in einem schreibgeschützten Kalender.' : `Externer Termin – Änderungen landen direkt im Kalender${x.serie ? ', bei dieser Serie nur an diesem einen Termin' : ''}.`}${x.wartet ? ' Eine Änderung wartet noch darauf, dass ein Mac sie ausführt.' : ''} ${ganz ? 'Ganztägige Termine lassen sich nicht als Aufgabe übernehmen.' : 'Wird eine Aufgabe daraus, bleibt ihre Buchung mit diesem Termin verknüpft (Änderungen gehen in beide Richtungen).'}</div>
     </div>
-    ${x.start === null ? '' : `<div class="df"><button class="btn primary" data-d="ausExtern">${I.zurAufgabe} Aufgabe daraus machen</button></div>`}`;
-  s.onchange = async ev => {
-    const t = ev.target as HTMLInputElement;
-    const f = t.dataset.x;
-    if (!f || !verschiebbar) return;
-    const ziel = { datum: x.datum, start: uhrzeit(x.start!), dauer };
-    if (f === 'datum') { if (!t.value) return; ziel.datum = t.value; }
-    if (f === 'start') { if (!t.value) return; ziel.start = t.value; }
-    if (f === 'dauer') ziel.dauer = Number(t.value);
-    const r = await body.externVerschieben({ externId, ...ziel });
-    // die Kennung ändert sich mit dem Beginn – mit der neuen weiter anzeigen
-    if (pruefe(r, 'Termin verschoben') && r.ok) void externOeffnen(r.ids!.externId!, ziel.datum);
+    ${ganz || x.wartet ? '' : `<div class="df"><button class="btn primary" data-d="ausExtern">${I.zurAufgabe} Aufgabe daraus machen</button></div>`}`;
+  // Kennung und Tag können sich mit jeder Änderung ändern; Änderungen nacheinander, jede mit der dann gültigen Kennung
+  let id = externId, tag = datum, kette: Promise<void> = Promise.resolve();
+  const aendern = (a: Omit<Parameters<typeof body.externAendern>[0], 'externId'>, neuZeigen: boolean) => {
+    kette = kette.then(async () => {
+      const r = await body.externAendern({ externId: id, ...a });
+      const offen = s.contains(kopf);
+      if (!pruefe(r, 'Termin geändert')) { if (offen) void externOeffnen(id, tag); return; }
+      if (r.ok) { id = r.ids!.externId!; tag = r.ids!.datum!; }
+      if (!offen) return;
+      const muell = s.querySelector<HTMLElement>('[data-zweistufig="externLoeschen"]');
+      if (muell) muell.dataset.id = id;
+      if (neuZeigen) void externOeffnen(id, tag);
+    });
+  };
+  const kopf = s.querySelector('.dh')!;
+  s.onchange = ev => {
+    const t = ev.target as HTMLInputElement, f = t.dataset.x;
+    if (!f || !frei) return;
+    if (f === 'titel' || f === 'ort' || f === 'notiz') aendern({ [f]: t.value }, f === 'titel' && !t.value.trim());
+    if (f === 'ganz') aendern(t.checked ? { start: null, tage: 1 } : { start: '09:00' }, true);
+    // ohne Wert (geleert): wieder der bisherige
+    if ((f === 'datum' || f === 'start' || f === 'bis') && !t.value) { void externOeffnen(id, tag); return; }
+    if (f === 'datum') aendern({ datum: t.value }, true);
+    if (f === 'bis') aendern({ tage: differenz(x.erster, t.value) + 1 }, true);
+    if (f === 'start') aendern({ start: t.value }, true);
+    if (f === 'dauer') aendern({ dauer: Number(t.value) }, true);
   };
   s.onclick = async ev => {
     const d = (ev.target as HTMLElement).closest<HTMLElement>('[data-d]')?.dataset.d;
     if (d === 'zu') schliessen();
     if (d === 'ausExtern') {
-      const r = await body.aufgabeAusExtern({ externId });
+      await kette;
+      const r = await body.aufgabeAusExtern({ externId: id });
       if (pruefe(r, 'Aufgabe erstellt') && r.ok) { markieren(r.ids!.aufgabeId!); void aufgabeOeffnen(r.ids!.aufgabeId!); }
     }
   };

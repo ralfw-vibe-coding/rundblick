@@ -21,6 +21,8 @@ export function abgleich(b: BuchungZ, extern: ExternerTermin | null): Abgleich {
   if (!extern) return { art: 'geloest' };
   // extern zu einem ganztägigen Eintrag gemacht: nicht spiegelbar – nichts überschreiben
   if (!extern.start) return { art: 'nichts' };
+  // länger als ein Tag (oder ohne Dauer): passt in keine Buchung – ebenso
+  if (extern.dauer <= 0 || extern.dauer > 24 * 60) return { art: 'nichts' };
   const lokal = fingerabdruck(ausBuchung(b)), ext = fingerabdruck(ausExtern(extern));
   if (lokal === ext) return lokal === v.stand ? { art: 'nichts' } : { art: 'stand', stand: lokal };
   const lokalGeaendert = lokal !== v.stand, externGeaendert = ext !== v.stand;

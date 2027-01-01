@@ -2,7 +2,7 @@
 // Eigene Buchungen (Termine, Reservierungen) und externe Termine (aus dem Kalender-Stand eines Macs).
 // Lange drücken = ziehen (Tag/Woche: Tag + Uhrzeit im 15-Minuten-Raster; Monat: nur der Tag), Tippen = Details.
 // Spiegeln, Verschieben und Löschen externer Termine gehen am Phone als Aufträge an einen Mac (macht der Body).
-import { dauerText, kurz, minuten, MON_LANG, montag, plusTage, uhrzeit, WT, WT_LANG, wochentag } from '../../basis/datum';
+import { dauerText, differenz, kurz, minuten, MON_LANG, montag, plusTage, uhrzeit, WT, WT_LANG, wochentag } from '../../basis/datum';
 import type { Body, BuchungDto, CommandStatus, ExternDto, Tag } from '../../body/interface';
 import { I } from './icons';
 
@@ -79,7 +79,7 @@ export function phoneKalender(k: KalenderKontext) {
 
   const ganztags = (t: Tag, eng = false): string => [
     ...t.reservierungen.map(r => `<div class="k-chip res" data-kal="buchung:${r.id}" data-datum="${t.datum}"${zug('buchung', r.id, t.datum, null, r.dauer, true)}>${esc(dauerText(r.dauer))} ${esc(r.titel)}</div>`),
-    ...t.extern.filter(x => x.start === null).map(x => `<div class="k-chip ganz" data-kal="extern:${esc(x.id)}" data-datum="${t.datum}" style="--kf:${x.farbe}">${esc(x.titel)}</div>`),
+    ...t.extern.filter(x => x.start === null).map(x => `<div class="k-chip ganz" data-kal="extern:${esc(x.id)}" data-datum="${t.datum}"${zug('extern', x.id, t.datum, null, 60, x.loeschbar)} style="--kf:${x.farbe}">${esc(x.titel)}</div>`),
     // in der Woche eng: Fristen als eine Marke „◆ n“ (Tippen öffnet den Tag)
     ...(eng && t.fristen.length ? [`<div class="k-chip frist ${t.fristen.some(f => f.dringlichkeit === 'ueberfaellig') ? 'ueberfaellig' : t.fristen.some(f => f.dringlichkeit === 'heute') ? 'heute' : ''}" data-zum-tag="${t.datum}">${I.frist}${t.fristen.length}</div>`]
       : t.fristen.map(f => `<div class="k-chip frist ${f.dringlichkeit}" data-aufgabe="${f.aufgabeId}">${I.frist}${esc(f.titel)}</div>`)),
@@ -112,7 +112,7 @@ export function phoneKalender(k: KalenderKontext) {
     const m = anker().slice(0, 7);
     const zellen = tage.map(t => {
       const ev = [
-        ...t.extern.filter(x => x.start === null).map(x => ({ s: -1, html: `<div class="k-m ganz" style="--kf:${x.farbe}" data-kal="extern:${esc(x.id)}" data-datum="${t.datum}">${esc(x.titel)}</div>` })),
+        ...t.extern.filter(x => x.start === null).map(x => ({ s: -1, html: `<div class="k-m ganz" style="--kf:${x.farbe}" data-kal="extern:${esc(x.id)}" data-datum="${t.datum}"${zug('extern', x.id, t.datum, null, 60, x.loeschbar)}>${esc(x.titel)}</div>` })),
         ...t.reservierungen.map(r => ({ s: -1, html: `<div class="k-m res" data-kal="buchung:${r.id}" data-datum="${t.datum}"${zug('buchung', r.id, t.datum, null, r.dauer, true)}>${esc(r.titel)}</div>` })),
         ...eintraege(t).map(x => ({ s: x.s, html: `<div class="k-m ${x.klasse}" style="--kf:${x.farbe}" data-kal="${x.art}:${esc(x.id)}" data-datum="${t.datum}"${zug(x.art, x.id, t.datum, null, x.e - x.s, x.ziehbar)}>${esc(x.titel)}</div>` })),
       ];
@@ -136,7 +136,7 @@ export function phoneKalender(k: KalenderKontext) {
         <div class="k-seg">${(['tag', 'woche', 'monat'] as const).map(a => `<button data-k-ansicht="${a}" class="${z.ansicht === a ? 'an' : ''}">${{ tag: 'Tag', woche: 'Woche', monat: 'Monat' }[a]}</button>`).join('')}</div>
         <button class="k-nav" data-k-nav="-1">${I.zurueck}</button><button class="k-heute" data-k-nav="0">Heute</button><button class="k-nav" data-k-nav="1">${I.rechts}</button>
         <button class="k-neu" data-k-neu title="Neuer Termin">${I.plus}</button></div>
-      <div class="k-titel">${titel()}${stand || q.offeneAuftraege ? `<span class="k-stand">${stand}${q.offeneAuftraege ? ` · ${q.offeneAuftraege} Auftrag${q.offeneAuftraege > 1 ? 'e' : ''} wartet${q.offeneAuftraege > 1 ? 'en' : ''}` : ''}</span>` : ''}</div>
+      <div class="k-titel">${titel()}${stand || q.offeneAuftraege ? `<span class="k-stand">${stand}${q.offeneAuftraege ? ` · ${q.offeneAuftraege > 1 ? `${q.offeneAuftraege} Aufträge warten` : '1 Auftrag wartet'}` : ''}</span>` : ''}</div>
       <div class="k-inhalt ${z.ansicht}">${inhalt}</div>`;
   }
 
@@ -280,34 +280,72 @@ export function phoneKalender(k: KalenderKontext) {
     nt.addEventListener('blur', async () => { if (nt.value !== b.beschreibung) pruefe(await body.buchungAendern({ buchungId: b.id, beschreibung: nt.value })); });
   }
 
+  /** Änderungen am externen Termin nacheinander, jede mit der dann gültigen Kennung (sie kann sich ändern) */
+  let kette: Promise<void> = Promise.resolve();
+  function externAendern(a: Omit<Parameters<Body['externAendern']>[0], 'externId'>, neuZeigen: boolean): void {
+    const d = z.detail;
+    if (d?.art !== 'extern') return;
+    kette = kette.then(async () => {
+      const r = await body.externAendern({ externId: d.id, ...a });
+      const ok = pruefe(r, 'Termin geändert');
+      if (r.ok) { d.id = r.ids!.externId!; d.datum = r.ids!.datum!; }
+      if (z.detail !== d) return;
+      const muell = k.detail.querySelector<HTMLElement>('[data-zweistufig^="k-extern:"]');
+      if (muell) muell.dataset.zweistufig = `k-extern:${d.id}`;
+      if (neuZeigen || !ok) void detailZeigen();
+    });
+  }
+
   async function externZeigen(id: string, datum: string): Promise<void> {
     const t = (await body.zeitraum({ von: datum, bis: datum })).tage[0]?.extern.find(x => x.id === id);
     if (!t) { detailZu(); return; }
-    const verschiebbar = t.loeschbar && t.start !== null, dauer = t.start === null ? 0 : t.ende! - t.start;
-    k.detail.innerHTML = `<div class="kopf"><button class="knopf" data-k-zurueck>${I.zurueck}</button><span style="flex:1"></span>${t.loeschbar ? `<button class="knopf muell2" data-zweistufig="k-extern:${esc(t.id)}">${I.muell}</button>` : ''}</div>
+    const frei = t.loeschbar, ganz = t.start === null, letzter = plusTage(t.erster, Math.max(1, t.tage) - 1);
+    const wann = ganz ? `${WT[wochentag(t.erster)]} ${kurz(t.erster)}${t.tage > 1 ? ` – ${WT[wochentag(letzter)]} ${kurz(letzter)}` : ''} · ganztägig`
+      : `${WT[wochentag(t.datum)]} ${kurz(t.datum)} · ${uhrzeit(t.start!)}–${uhrzeit((t.start! + t.dauer) % 1440)}`;
+    const tagFeld = (name: string, attr: string, wert: string) => `<div class="feld"><label>${name}</label><div class="wert"><input type="date" data-kx="${attr}" data-wert="${wert}"></div></div>`;
+    k.detail.innerHTML = `<div class="kopf"><button class="knopf" data-k-zurueck>${I.zurueck}</button><span style="flex:1"></span>${frei ? `<button class="knopf muell2" data-zweistufig="k-extern:${esc(t.id)}">${I.muell}</button>` : ''}</div>
       <div class="koerper">
-        <div class="titel-feld">${esc(t.titel)}</div>
+        ${frei ? `<textarea class="titel-feld" rows="1" data-k-xtext="titel">${esc(t.titel)}</textarea>` : `<div class="titel-feld">${esc(t.titel)}</div>`}
         <div class="wert k-kal"><span class="k-punkt" style="background:${t.farbe}"></span>${esc(t.kalender)}${t.konto ? ` · ${esc(t.konto)}` : ''}${t.wartet ? `<span class="k-wartet-text">${I.wolkeHoch}wartet auf Mac</span>` : ''}</div>
-        ${verschiebbar ? `<div class="zwei"><div class="feld"><label>Datum</label><div class="wert"><input type="date" data-kx="datum" data-wert="${t.datum}"></div></div>
-            <div class="feld"><label>Uhrzeit</label><div class="wert">${uhrzeitAuswahl('data-kx="start"', uhrzeit(t.start!), null)}</div></div></div>
-          <div class="feld"><label>Dauer</label><div class="wert">${dauerAuswahl('data-kx="dauer"', dauer)}</div></div>`
-          : `<div class="feld"><label>Wann</label><div class="wert">${WT[wochentag(t.datum)]} ${kurz(t.datum)} · ${t.start === null ? 'ganztägig' : `${uhrzeit(t.start)}–${uhrzeit(t.ende!)}`}</div></div>`}
-        ${t.ort ? `<div class="feld"><label>Ort</label><div class="wert">${esc(t.ort)}</div></div>` : ''}
-        ${t.notiz ? `<div class="feld"><label>Notiz</label><div class="wert" style="white-space:pre-wrap">${esc(t.notiz)}</div></div>` : ''}
-        ${t.start !== null ? `<button class="k-knopf voll" data-k-ausextern>${I.liste}Aufgabe daraus machen</button>` : ''}
-        <div class="einst-hinweis">Externer Termin${verschiebbar ? ` – Datum, Uhrzeit und Dauer ändern ihn im Kalender${t.serie ? ' (bei einer Serie nur diesen Termin)' : ''}; das erledigt ein Mac mit Rundblick` : ''}${t.loeschbar ? '' : ' – Kalender ist schreibgeschützt'}. Titel und Notiz bearbeitest du in der Kalender-App.</div>
+        ${!frei ? `<div class="feld"><label>Wann</label><div class="wert">${wann}</div></div>` : `
+          <div class="zwei">${ganz ? tagFeld('Erster Tag', 'datum', t.erster) + tagFeld('Letzter Tag', 'bis', letzter)
+            : `${tagFeld('Datum', 'datum', t.datum)}<div class="feld"><label>Uhrzeit</label><div class="wert">${uhrzeitAuswahl('data-kx="start"', uhrzeit(t.start!), null)}</div></div>`}</div>
+          <div class="zwei">${ganz ? '' : `<div class="feld"><label>Dauer</label><div class="wert">${dauerAuswahl('data-kx="dauer"', t.dauer)}</div></div>`}
+            <div class="feld"><label>Zeit</label><label class="wert k-check"><input type="checkbox" data-kx="ganz" ${ganz ? 'checked' : ''}>ganztägig</label></div></div>`}
+        ${frei ? `<div class="feld"><label>Ort</label><div class="wert"><input data-k-xtext="ort" autocomplete="off" value="${esc(t.ort)}"></div></div>` : t.ort ? `<div class="feld"><label>Ort</label><div class="wert">${esc(t.ort)}</div></div>` : ''}
+        ${frei ? `<div class="feld"><label>Notiz</label><textarea class="k-notiz" data-k-xtext="notiz" placeholder="Notiz …">${esc(t.notiz)}</textarea></div>` : t.notiz ? `<div class="feld"><label>Notiz</label><div class="wert" style="white-space:pre-wrap">${esc(t.notiz)}</div></div>` : ''}
+        ${!ganz && !t.wartet ? `<button class="k-knopf voll" data-k-ausextern>${I.liste}Aufgabe daraus machen</button>` : ''}
+        <div class="einst-hinweis">${frei ? `Externer Termin – Änderungen führt ein Mac mit Rundblick im Kalender aus${t.serie ? ', bei dieser Serie nur an diesem einen Termin' : ''}.` : 'Externer Termin in einem schreibgeschützten Kalender.'}</div>
       </div>`;
     k.detail.classList.add('offen');
     k.detail.querySelectorAll<HTMLInputElement>('input[type=date][data-wert]').forEach(f => { f.value = f.dataset.wert!; });
+    k.detail.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('[data-k-xtext]').forEach(f => {
+      const art = f.dataset.kXtext!;
+      let vorher = f.value;
+      if (art !== 'notiz') f.addEventListener('keydown', ev => { if ((ev as KeyboardEvent).key === 'Enter') { ev.preventDefault(); f.blur(); } });
+      f.addEventListener('blur', () => {
+        if (f.value === vorher) return;
+        if (art === 'titel' && !f.value.trim()) { f.value = vorher; return; }
+        vorher = f.value;
+        externAendern({ [art]: f.value }, false);
+      });
+    });
   }
 
   // ---------------- Neuer Termin (Blatt) ----------------
-  function neuBlatt(datum: string, start: string | null): void {
+  async function neuBlatt(datum: string, start: string | null): Promise<void> {
+    const gruppen = new Map<string, { id: string; name: string }[]>();
+    for (const x of (await body.einstellungen()).kalender.filter(x => x.schreibbar && x.sichtbar)) gruppen.set(x.konto || 'Andere', [...(gruppen.get(x.konto || 'Andere') ?? []), x]);
+    const google = (q: string) => Number(q.toLowerCase().includes('google'));
+    const ziele = [...gruppen].sort(([a], [b]) => google(b) - google(a) || a.localeCompare(b, 'de'))
+      .map(([q, l]) => `<optgroup label="${esc(q)}">${l.sort((a, b) => a.name.localeCompare(b.name, 'de')).map(x => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('')}</optgroup>`).join('');
     k.blattAuf(`<div class="griff"></div><div class="bk">Neuer Termin<button data-blatt-zu>Abbrechen</button></div><div class="angaben">
       <div class="feld"><label>Titel</label><div class="wert"><input data-kn="titel" placeholder="Was?" autocomplete="off"></div></div>
       <div class="zwei"><div class="feld"><label>Datum</label><div class="wert"><input type="date" data-kn="datum" data-wert="${datum}"></div></div>
-        <div class="feld"><label>Uhrzeit</label><div class="wert">${uhrzeitAuswahl('data-kn="start"', start, 'Reservierung')}</div></div></div>
+        <div class="feld"><label>Uhrzeit</label><div class="wert">${uhrzeitAuswahl('data-kn="start"', start, 'ohne Uhrzeit')}</div></div></div>
       <div class="feld"><label>Dauer</label><div class="wert">${dauerAuswahl('data-kn="dauer"', 60)}</div></div>
+      ${ziele ? `<div class="feld"><label>Eintragen in</label><div class="wert"><select data-kn="ziel"><option value="">Rundblick</option>${ziele}</select></div></div>` : ''}
+      <div class="einst-hinweis">Ohne Uhrzeit: in Rundblick eine Reservierung, in Google/iCloud ganztägig.</div>
       <button class="einst-knopf" data-k-anlegen>${I.plus}Eintragen</button>
     </div>`);
     document.querySelectorAll<HTMLInputElement>('.blatt input[type=date][data-wert]').forEach(f => { f.value = f.dataset.wert!; });
@@ -322,12 +360,15 @@ export function phoneKalender(k: KalenderKontext) {
     if (klickSperre) return true;
     if (q('[data-k-ansicht]')) { z.ansicht = q('[data-k-ansicht]')!.dataset.kAnsicht as KalenderAnsicht; z.scrollTop = null; merken(); k.neuZeichnen(); return true; }
     if (q('[data-k-nav]')) { const n = Number(q('[data-k-nav]')!.dataset.kNav); if (n === 0) { z.anker = null; merken(); k.neuZeichnen(); } else blaettern(n); return true; }
-    if (q('[data-k-neu]')) { neuBlatt(anker(), uhrzeit(Math.min(23, new Date().getHours() + 1) * 60)); return true; }
+    if (q('[data-k-neu]')) { void neuBlatt(anker(), uhrzeit(Math.min(23, new Date().getHours() + 1) * 60)); return true; }
     if (q('[data-k-anlegen]')) {
       const w = (s: string) => document.querySelector<HTMLInputElement | HTMLSelectElement>(`.blatt [data-kn="${s}"]`)!.value;
       const titel = w('titel').trim();
       if (!titel) { k.toast('Titel fehlt', true); return true; }
-      if (pruefe(await body.buchungEintragen({ titel, datum: w('datum'), start: w('start') || null, dauer: Number(w('dauer')) }), 'Eingetragen')) k.blattZu();
+      const neu = { titel, datum: w('datum'), start: w('start') || null, dauer: Number(w('dauer')) };
+      const kalenderId = document.querySelector<HTMLSelectElement>('.blatt [data-kn="ziel"]')?.value;
+      const r = kalenderId ? await body.externAnlegen({ kalenderId, ...neu }) : await body.buchungEintragen(neu);
+      if (pruefe(r, kalenderId ? 'Eingetragen – ein Mac legt den Termin an' : 'Eingetragen')) k.blattZu();
       return true;
     }
     if (q('[data-k-zurueck]')) { detailZu(); return true; }
@@ -340,6 +381,7 @@ export function phoneKalender(k: KalenderKontext) {
     }
     if (q('[data-k-loesen]') && z.detail) { if (pruefe(await body.verknuepfungLoesen({ buchungId: z.detail.id }), 'Verknüpfung gelöst')) void detailZeigen(); return true; }
     if (q('[data-k-ausextern]') && z.detail) {
+      await kette;
       const r = await body.aufgabeAusExtern({ externId: z.detail.id });
       if (pruefe(r, 'Aufgabe erstellt') && r.ok) { z.detail = null; k.aufgabeOeffnen(r.ids!.aufgabeId!); }
       return true;
@@ -358,10 +400,10 @@ export function phoneKalender(k: KalenderKontext) {
     if (sp) {
       const h = Number(sp.closest<HTMLElement>('.k-raster')!.dataset.std), r = sp.getBoundingClientRect();
       const min = Math.max(0, Math.min(23 * 60 + 30, Math.floor(((y - r.top) / h) * 60 / 30) * 30));
-      neuBlatt(sp.dataset.tag!, uhrzeit(min));
+      void neuBlatt(sp.dataset.tag!, uhrzeit(min));
       return true;
     }
-    if (q('.k-bandtag[data-tag]')) { neuBlatt(q('.k-bandtag[data-tag]')!.dataset.tag!, null); return true; }
+    if (q('.k-bandtag[data-tag]')) { void neuBlatt(q('.k-bandtag[data-tag]')!.dataset.tag!, null); return true; }
     return false;
   }
 
@@ -375,11 +417,13 @@ export function phoneKalender(k: KalenderKontext) {
       return true;
     }
     if (t.dataset.kx && d?.art === 'extern') {
-      const w = (s: string) => k.detail.querySelector<HTMLInputElement | HTMLSelectElement>(`[data-kx="${s}"]`)!.value;
-      if (!w('datum')) return true;
-      const r = await body.externVerschieben({ externId: d.id, datum: w('datum'), start: w('start'), dauer: Number(w('dauer')) });
-      // die Kennung kann sich mit dem Beginn ändern – mit der neuen weiter anzeigen
-      if (pruefe(r, 'Termin verschoben') && r.ok) { z.detail = { art: 'extern', id: r.ids!.externId!, datum: w('datum') }; void detailZeigen(); }
+      const f = t.dataset.kx;
+      if (f === 'ganz') externAendern(t.checked ? { start: null, tage: 1 } : { start: '09:00' }, true);
+      else if (!t.value) void detailZeigen();
+      else if (f === 'datum') externAendern({ datum: t.value }, true);
+      else if (f === 'bis') externAendern({ tage: differenz(k.detail.querySelector<HTMLInputElement>('[data-kx="datum"]')!.value, t.value) + 1 }, true);
+      else if (f === 'start') externAendern({ start: t.value }, true);
+      else if (f === 'dauer') externAendern({ dauer: Number(t.value) }, true);
       return true;
     }
     return false;

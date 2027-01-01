@@ -28,10 +28,21 @@ export type ExternerTermin = {
   geaendert?: string | null;
   /** Vorkommen einer Terminserie */
   serie?: boolean;
+  /** nur ganztägig: erster Tag und Anzahl Tage (je Tag gibt es einen Eintrag, id „<kennung>#<tag>“) */
+  erster?: Datum;
+  tage?: number;
 };
 
 /** Inhalt eines gespiegelten Termins */
 export type TerminDaten = { titel: string; notiz: string; datum: Datum; start: Uhrzeit; dauer: Minuten };
+
+/** Zeit eines externen Termins: mit start = Uhrzeit + Dauer, start null = ganztägig über „tage“ Tage ab datum.
+ *  Fehlt dauer bzw. tage, bleibt die bisherige Länge. */
+export type TerminZeit = { datum: Datum; start: Uhrzeit | null; dauer?: Minuten; tage?: number };
+/** Änderung an einem externen Termin – nur was angegeben ist, wird geändert */
+export type TerminAenderung = { titel?: string; notiz?: string; ort?: string; zeit?: TerminZeit };
+/** neuer externer Termin (start null = ganztägig) */
+export type TerminNeu = { titel: string; notiz: string; ort?: string; datum: Datum; start: Uhrzeit | null; dauer: Minuten; tage?: number };
 
 /** Gerätebezogene Einstellung je externem Kalender */
 export type KalenderEinstellung = { sichtbar: boolean; belegt: boolean };

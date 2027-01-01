@@ -1,7 +1,8 @@
 // Body: koordiniert jede Anfrage. Holt Zeit und IDs von Providern, ruft die Domain auf,
 // führt eigene und externe Kalenderdaten zusammen und meldet Änderungen an die Clients.
 import { abgleich, ausBuchung, ausExtern, fingerabdruck } from './spiegel/abgleich';
-import { istDatum, istUhrzeit, plusTage } from '../basis/datum';
+import { differenz, istDatum, istUhrzeit, plusTage } from '../basis/datum';
+import { geaendert, stammId, tageVon, zusammen } from '../basis/extern';
 import type { DomainInterface, Ergebnis } from '../domain/interface';
 import type { Abgleich, AbgleichStand } from '../providers/abgleich/interface';
 import type { Aktualisierer, AktualisierungsStand } from '../providers/aktualisierung/interface';
@@ -9,9 +10,9 @@ import type { Anhangspeicher } from '../providers/anhaenge/interface';
 import type { Einstellungen } from '../providers/einstellungen/interface';
 import type { IdGenerator } from '../providers/ids/interface';
 import type { KalenderAblage, KalenderCache, Kalenderquelle } from '../providers/kalender/interface';
-import { auftragKontext, mitAuftraegen, offen } from './abfragen/auftraege';
+import { aenderungVon, auftragKontext, ausAuftrag, mitAuftraegen, offen, type ExternAnzeige } from './abfragen/auftraege';
 import type { Uhr } from '../providers/uhr/interface';
-import type { ExternerTermin, KalenderEinstellung, KalenderZugriff } from '../schema/extern';
+import type { ExternerTermin, KalenderEinstellung, KalenderZugriff, TerminAenderung, TerminNeu } from '../schema/extern';
 import type { Datum, Minuten, Uhrzeit } from '../schema/werte';
 import { board, liste, zeile } from './abfragen/aufgaben';
 import { logbuch, tagsAusText } from './abfragen/logbuch';
@@ -261,57 +262,111 @@ export class RundblickBody implements Body {
     });
     return v.ok ? r : v;
   }
-  async externLoeschen(c: { externId: string }): Promise<CommandStatus> {
+  /** externer Termin, wie er angezeigt wird – offene Aufträge eingerechnet */
+  private externFinden(externId: string): { e: ExternAnzeige; schreibbar: boolean } | null {
     const st = this.x.cache.stand();
-    const e = st.von && st.bis ? this.x.cache.termine(st.von, st.bis).find(t => t.id === c.externId) : undefined;
-    if (!e) return { ok: false, fehler: ['Externer Termin nicht gefunden.'] };
-    const kalender = this.x.cache.kalender();
-    if (kalender.find(k => k.id === e.kalenderId)?.schreibbar === false) return { ok: false, fehler: ['Dieser Kalender ist schreibgeschützt.'] };
-    if (this.x.kalender.art !== 'direkt') return this.externAuftrag('loeschen', e);
+    const e = mitAuftraegen(st.von && st.bis ? this.x.cache.termine(st.von, st.bis) : [], this.x.domain.kalenderauftraege()).find(t => t.id === externId);
+    return e ? { e, schreibbar: this.x.cache.kalender().find(k => k.id === e.kalenderId)?.schreibbar !== false } : null;
+  }
+  /** Kalender-Stand sofort umsetzen (Termin ersetzen bzw. entfernen), dann frisch laden */
+  private externUebernehmen(alt: ExternerTermin | null, neu: ExternerTermin | null): void {
+    const st = this.x.cache.stand();
+    if (!st.von || !st.bis) return;
+    const weg = alt ? stammId(alt.id) : null;
+    this.x.cache.ersetzen(st.von, st.bis, this.x.cache.kalender(), [...this.x.cache.termine(st.von, st.bis).filter(t => stammId(t.id) !== weg), ...(neu ? tageVon(neu) : []).filter(t => t.datum >= st.von! && t.datum <= st.bis!)]);
+    this.melde(['kalender']);
+    void this.laden(st.von, st.bis);
+  }
+  async externLoeschen(c: { externId: string }): Promise<CommandStatus> {
+    const f = this.externFinden(c.externId);
+    if (!f) return { ok: false, fehler: ['Externer Termin nicht gefunden.'] };
+    if (!f.schreibbar) return { ok: false, fehler: ['Dieser Kalender ist schreibgeschützt.'] };
+    const { e } = f;
+    if (e.auftrag || this.x.kalender.art !== 'direkt') return this.externAuftrag('loeschen', e);
     try {
       if (!await this.x.kalender.vorkommenLoeschen({ terminId: e.id, uid: e.uid, datum: e.datum, start: e.start })) return { ok: false, fehler: ['Der Termin ist im Kalender nicht mehr da.'] };
-    } catch (f) {
-      return { ok: false, fehler: [`Löschen im Kalender fehlgeschlagen: ${(f as Error).message}`] };
+    } catch (x) {
+      return { ok: false, fehler: [`Löschen im Kalender fehlgeschlagen: ${(x as Error).message}`] };
     }
-    // sofort aus dem Zwischenspeicher nehmen, dann frisch laden
-    this.x.cache.ersetzen(st.von!, st.bis!, kalender, this.x.cache.termine(st.von!, st.bis!).filter(t => t.id !== e.id));
-    this.melde(['kalender']);
-    void this.laden(st.von!, st.bis!);
+    this.externUebernehmen(e, null);
     return { ok: true };
   }
-  async externVerschieben(c: { externId: string; datum: Datum; start: Uhrzeit | null; dauer?: Minuten }): Promise<CommandStatus> {
-    const st = this.x.cache.stand();
-    const e = st.von && st.bis ? this.x.cache.termine(st.von, st.bis).find(t => t.id === c.externId) : undefined;
+  async externVerschieben(c: { externId: string; datum: Datum; start: Uhrzeit | null }): Promise<CommandStatus> {
+    const e = this.externFinden(c.externId)?.e;
     if (!e) return { ok: false, fehler: ['Externer Termin nicht gefunden.'] };
-    if (!e.start) return { ok: false, fehler: ['Ganztägige Termine lassen sich hier nicht verschieben.'] };
-    const kalender = this.x.cache.kalender();
-    if (kalender.find(k => k.id === e.kalenderId)?.schreibbar === false) return { ok: false, fehler: ['Dieser Kalender ist schreibgeschützt.'] };
+    // mehrtägige ganztägige: gezogen wird ein Tag davon – der ganze Termin rückt um denselben Abstand
+    if (!c.start && !e.start) return istDatum(c.datum) ? this.externAendern({ externId: c.externId, datum: plusTage(e.erster ?? e.datum, differenz(e.datum, c.datum)) }) : { ok: false, fehler: ['Datum ist ungültig.'] };
     // ohne Uhrzeit (z. B. auf einen Monatstag gezogen): Beginn bleibt
-    const ziel = { datum: c.datum, start: c.start ?? e.start, dauer: c.dauer ?? e.dauer };
-    if (!istDatum(ziel.datum) || !istUhrzeit(ziel.start) || !(Number.isInteger(ziel.dauer) && ziel.dauer > 0 && ziel.dauer <= 24 * 60)) return { ok: false, fehler: ['Datum, Uhrzeit oder Dauer ist ungültig.'] };
-    if (ziel.datum === e.datum && ziel.start === e.start && ziel.dauer === e.dauer) return { ok: true, ids: { externId: e.id } };
-    if (this.x.kalender.art !== 'direkt') return this.externAuftrag('verschieben', e, ziel);
-    let neu: ExternerTermin | null;
-    try { neu = await this.x.kalender.vorkommenVerschieben({ terminId: e.id, uid: e.uid, datum: e.datum, start: e.start }, ziel); }
-    catch (f) { return { ok: false, fehler: [`Verschieben im Kalender fehlgeschlagen: ${(f as Error).message}`] }; }
-    if (!neu) return { ok: false, fehler: ['Der Termin ist im Kalender nicht mehr da.'] };
-    // sofort im Zwischenspeicher umsetzen, dann frisch laden
-    this.x.cache.ersetzen(st.von!, st.bis!, kalender, [...this.x.cache.termine(st.von!, st.bis!).filter(t => t.id !== e.id), neu]);
-    this.melde(['kalender']);
-    void this.laden(st.von!, st.bis!);
-    return { ok: true, ids: { externId: neu.id } };
+    return this.externAendern({ externId: c.externId, datum: c.datum, ...(c.start ? { start: c.start } : {}) });
   }
-  /** ohne direkten Kalenderzugang: Verschieben/Löschen eines externen Termins als Auftrag an einen Mac */
-  private externAuftrag(art: 'verschieben' | 'loeschen', e: ExternerTermin, ziel?: { datum: Datum; start: Uhrzeit; dauer: Minuten }): CommandStatus {
+  async externAendern(c: Parameters<Body['externAendern']>[0]): Promise<CommandStatus> {
+    const f = this.externFinden(c.externId);
+    if (!f) return { ok: false, fehler: ['Externer Termin nicht gefunden.'] };
+    if (!f.schreibbar) return { ok: false, fehler: ['Dieser Kalender ist schreibgeschützt.'] };
+    const { e } = f;
+    const a: TerminAenderung = {};
+    if (c.titel !== undefined && c.titel.trim() !== e.titel) { if (!c.titel.trim()) return { ok: false, fehler: ['Titel fehlt.'] }; a.titel = c.titel.trim(); }
+    if (c.notiz !== undefined && c.notiz !== (e.notiz ?? '')) a.notiz = c.notiz;
+    if (c.ort !== undefined && c.ort.trim() !== e.ort) a.ort = c.ort.trim();
+    const beginn = e.start ? e.datum : e.erster ?? e.datum;
+    const start = c.start === undefined ? e.start : c.start, datum = c.datum ?? beginn;
+    const dauer = start ? c.dauer ?? (e.start ? e.dauer : this.x.domain.planung().standarddauer) : 0;
+    const tage = start ? 0 : c.tage ?? (e.start ? 1 : e.tage ?? 1);
+    const fehler = zeitFehler({ datum, start, dauer, tage }, e.start ? e.dauer : 0);
+    if (fehler) return { ok: false, fehler: [fehler] };
+    const neueLaenge = start ? !e.start || dauer !== e.dauer : !!e.start || tage !== (e.tage ?? 1);
+    if (datum !== beginn || start !== e.start || neueLaenge) {
+      // die Länge nur mitgeben, wenn sie sich ändert – sonst behält der Kalender seine eigene (z. B. über Mitternacht)
+      a.zeit = { datum, start, ...(neueLaenge ? (start ? { dauer } : { tage }) : {}) };
+    }
+    if (!Object.keys(a).length) return { ok: true, ids: { externId: e.id, datum: e.datum } };
+    if (e.auftrag || this.x.kalender.art !== 'direkt') return this.externAuftrag('aendern', e, a);
+    let neu: ExternerTermin | null;
+    try { neu = await this.x.kalender.vorkommenAendern({ terminId: e.id, uid: e.uid, datum: e.datum, start: e.start }, a); }
+    catch (x) { return { ok: false, fehler: [`Ändern im Kalender fehlgeschlagen: ${(x as Error).message}`] }; }
+    if (!neu) return { ok: false, fehler: ['Der Termin ist im Kalender nicht mehr da.'] };
+    this.externUebernehmen(e, neu);
+    return { ok: true, ids: externIds(neu) };
+  }
+  async externAnlegen(c: Parameters<Body['externAnlegen']>[0]): Promise<CommandStatus> {
+    const k = this.x.cache.kalender().find(x => x.id === c.kalenderId);
+    if (!k?.schreibbar) return { ok: false, fehler: ['In diesen Kalender kann Rundblick nicht schreiben.'] };
+    if (!c.titel.trim()) return { ok: false, fehler: ['Titel fehlt.'] };
+    const neu: TerminNeu = { titel: c.titel.trim(), notiz: c.notiz ?? '', ort: c.ort?.trim() ?? '', datum: c.datum, start: c.start, dauer: c.start ? c.dauer ?? this.x.domain.planung().standarddauer : 0, tage: c.start ? 0 : c.tage ?? 1 };
+    const fehler = zeitFehler({ datum: neu.datum, start: neu.start, dauer: neu.dauer, tage: neu.tage! }, 0);
+    if (fehler) return { ok: false, fehler: [fehler] };
+    if (this.x.kalender.art !== 'direkt') {
+      const auftragId = this.x.ids.neu();
+      const r = this.x.domain.kalenderauftragErteilen({ auftragId, art: 'anlegen', kalender: { id: k.id, name: k.name, konto: k.konto }, neu });
+      return status(r, externIds(ausAuftrag(auftragId, k.id, neu)));
+    }
+    let t: ExternerTermin;
+    try { t = await this.x.kalender.terminAnlegen(k.id, neu); }
+    catch (x) { return { ok: false, fehler: [`Anlegen im Kalender fehlgeschlagen: ${(x as Error).message}`] }; }
+    this.externUebernehmen(null, t);
+    return { ok: true, ids: externIds(t) };
+  }
+  /** Ändern/Löschen als Auftrag an einen Mac. Ein noch offener Auftrag für denselben Termin geht im neuen auf. */
+  private externAuftrag(art: 'aendern' | 'loeschen', e: ExternAnzeige, aenderung?: TerminAenderung): CommandStatus {
+    const alt = e.auftrag ? offen(this.x.domain.kalenderauftraege()).find(a => a.auftragId === e.auftrag) : undefined;
+    const ersetzt = () => { if (alt) this.x.domain.kalenderauftragErledigen({ auftragId: alt.auftragId, ok: true, meldung: 'ersetzt', geraet: this.x.info.geraet }); };
     const k = this.x.cache.kalender().find(x => x.id === e.kalenderId);
-    // ein noch offener Auftrag für denselben Termin wird ersetzt (der neue Auftrag zählt, der alte gilt als erledigt)
-    const alt = offen(this.x.domain.kalenderauftraege()).filter(a => a.termin && (a.termin.terminId === e.id || (!!e.uid && a.termin.uid === e.uid && a.termin.datum === e.datum && a.termin.start === e.start)));
-    const r = this.x.domain.kalenderauftragErteilen({
-      auftragId: this.x.ids.neu(), art, kalender: { id: e.kalenderId, name: k?.name ?? '', konto: k?.konto ?? '' },
-      termin: { terminId: e.id, uid: e.uid, titel: e.titel, datum: e.datum, start: e.start, dauer: e.dauer }, ...(ziel ? { ziel } : {}),
-    });
-    if (r.ok) alt.forEach(a => this.x.domain.kalenderauftragErledigen({ auftragId: a.auftragId, ok: true, meldung: 'ersetzt', geraet: this.x.info.geraet }));
-    return r.ok ? { ok: true, ids: { externId: e.id } } : status(r);
+    const kalender = alt?.kalender ?? { id: e.kalenderId, name: k?.name ?? '', konto: k?.konto ?? '' };
+    const auftragId = this.x.ids.neu();
+    // noch gar nicht angelegt: Auftrag zurücknehmen bzw. mit dem neuen Inhalt erteilen
+    if (alt?.art === 'anlegen') {
+      if (art === 'loeschen') { ersetzt(); return { ok: true }; }
+      const t = geaendert(ausAuftrag(alt.auftragId, e.kalenderId, alt.neu!), aenderung!);
+      const neu: TerminNeu = { titel: t.titel, notiz: t.notiz ?? '', ort: t.ort, datum: t.datum, start: t.start, dauer: t.dauer, tage: t.tage ?? 0 };
+      const r = this.x.domain.kalenderauftragErteilen({ auftragId, art: 'anlegen', kalender, neu });
+      if (r.ok) ersetzt();
+      return status(r, externIds(ausAuftrag(auftragId, e.kalenderId, neu)));
+    }
+    const termin = alt?.termin ?? { terminId: e.id, uid: e.uid, titel: e.titel, datum: e.datum, start: e.start, dauer: e.dauer };
+    const ganz = aenderung && alt ? zusammen(aenderungVon(alt), aenderung) : aenderung;
+    const r = this.x.domain.kalenderauftragErteilen({ auftragId, art, kalender, termin, ...(ganz ? { aenderung: ganz } : {}) });
+    if (r.ok) ersetzt();
+    return status(r, art === 'loeschen' ? undefined : externIds(geaendert(e, aenderung!)));
   }
 
   async aufgabeAusBuchung(c: Parameters<Body['aufgabeAusBuchung']>[0]) {
@@ -537,6 +592,8 @@ export class RundblickBody implements Body {
     return [...frisch, this.x.info.geraet].sort()[0] === this.x.info.geraet;
   }
 
+  private fehlversuche = new Map<string, number>();
+
   /** offene Kalender-Aufträge (vom Phone) ausführen; liefert die Anzahl erledigter */
   private async auftraegeAusfuehren(): Promise<number> {
     const o = offen(this.x.domain.kalenderauftraege());
@@ -554,6 +611,10 @@ export class RundblickBody implements Body {
           const extern = await this.x.kalender.terminAnlegen(k.id, ausBuchung(b));
           const r = this.x.domain.buchungVerknuepfen({ buchungId: b.id, kalenderId: k.id, kalender: k.name, konto: k.konto, farbe: k.farbe, externeUid: extern.uid ?? '', stand: fingerabdruck(ausBuchung(b)), ursprung: 'rundblick' });
           if (!r.ok) { await this.x.kalender.terminLoeschen(extern.uid ?? '').catch(() => false); fertig(false, r.fehler.join(' ')); } else fertig(true, '');
+        } else if (a.art === 'anlegen') {
+          if (!k?.schreibbar) { fertig(false, `Kalender „${a.kalender.name}“ auf ${this.x.info.geraet} nicht gefunden oder schreibgeschützt.`); continue; }
+          await this.x.kalender.terminAnlegen(k.id, a.neu!);
+          fertig(true, '');
         } else {
           const t = a.termin!;
           const v = { terminId: t.terminId, uid: t.uid, datum: t.datum, start: t.start };
@@ -561,11 +622,16 @@ export class RundblickBody implements Body {
             const weg = t.terminId ? await this.x.kalender.vorkommenLoeschen(v) : await this.x.kalender.terminLoeschen(t.uid ?? '');
             fertig(weg, weg ? '' : 'Der Termin war im Kalender nicht mehr da.');
           } else {
-            const neu = await this.x.kalender.vorkommenVerschieben(v, a.ziel!);
+            const neu = await this.x.kalender.vorkommenAendern(v, aenderungVon(a));
             fertig(!!neu, neu ? '' : 'Der Termin war im Kalender nicht mehr da.');
           }
         }
-      } catch { /* Kalender gerade nicht erreichbar: beim nächsten Abgleich wieder */ }
+      } catch (x) {
+        // Kalender gerade nicht erreichbar: beim nächsten Abgleich wieder – dauerhaft Abgelehntes (z. B. fremde Einladung) nicht endlos
+        const versuche = (this.fehlversuche.get(a.auftragId) ?? 0) + 1;
+        this.fehlversuche.set(a.auftragId, versuche);
+        if (versuche >= 3) fertig(false, (x as Error).message);
+      }
     }
     return n;
   }
@@ -577,14 +643,14 @@ export class RundblickBody implements Body {
     return {
       art: this.x.kalender.art, herkunft: this.x.kalender.herkunft?.() ?? null, offeneAuftraege: offen(alle).length,
       fehler: alle.filter(a => a.erledigt && !a.erledigt.ok && Date.parse(a.erledigt.zeit) >= seit)
-        .map(a => ({ art: a.art, titel: a.termin?.titel ?? (a.buchungId ? this.x.domain.buchung(a.buchungId)?.titel ?? '' : ''), meldung: a.erledigt!.meldung, zeit: a.erledigt!.zeit })),
+        .map(a => ({ art: a.art, titel: a.termin?.titel ?? a.neu?.titel ?? (a.buchungId ? this.x.domain.buchung(a.buchungId)?.titel ?? '' : ''), meldung: a.erledigt!.meldung, zeit: a.erledigt!.zeit })),
     };
   }
 
   /** gespiegelte Buchungen erscheinen nur einmal – als Rundblick-Buchung; ihr externer Doppelgänger wird ausgeblendet */
   private ohneGespiegelte(termine: ExternerTermin[]): ExternerTermin[] {
     const uids = new Set(this.x.domain.buchungen().flatMap(b => (b.verknuepfung ? [b.verknuepfung.externeUid] : [])));
-    return uids.size ? termine.filter(t => !t.uid || !uids.has(t.uid)) : termine;
+    return uids.size ? termine.filter(t => !t.start || !t.uid || !uids.has(t.uid)) : termine;
   }
 
   /** Änderung einer gespiegelten Buchung sofort nach außen schreiben */
@@ -651,6 +717,17 @@ export class RundblickBody implements Body {
   }
 
   private melde(b: Bereich[]): void { this.abos.forEach(cb => cb(b)); }
+}
+
+/** Kennung und Tag, unter denen der Termin danach angezeigt wird (ganztägig: erster Tag) */
+function externIds(t: ExternerTermin): { externId: string; datum: string } { const e = tageVon(t)[0]!; return { externId: e.id, datum: e.datum }; }
+
+/** Prüft Tag und Zeit eines externen Termins; längere als 24 h nur, wenn er schon so lang ist */
+function zeitFehler(z: { datum: Datum; start: Uhrzeit | null; dauer: Minuten; tage: number }, bisher: Minuten): string | null {
+  const ganz = (n: number, max: number) => Number.isInteger(n) && n > 0 && n <= max;
+  if (!istDatum(z.datum) || (z.start !== null && !istUhrzeit(z.start))) return 'Datum oder Uhrzeit ist ungültig.';
+  if (z.start ? z.dauer !== bisher && !ganz(z.dauer, 24 * 60) : !ganz(z.tage, 366)) return z.start ? 'Dauer muss zwischen 1 Minute und 24 Stunden liegen.' : 'Das Ende liegt vor dem Beginn.';
+  return null;
 }
 
 // Base64 ohne Node-APIs (der Body läuft plattformunabhängig)

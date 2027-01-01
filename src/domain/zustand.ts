@@ -187,7 +187,9 @@ export function aktiveSpalten(m: Map<Id, SpalteZ>): SpalteZ[] {
 }
 
 // ---------- Kalender-Aufträge (Phone → Mac) ----------
-type AuftragDaten = Extract<DomainEvent, { typ: 'KalenderauftragErteilt' }>['daten'];
+type AlterAuftrag = Extract<DomainEvent, { typ: 'KalenderauftragErteilt' }>['daten'];
+type Terminauftrag = Extract<DomainEvent, { typ: 'TerminauftragErteilt' }>['daten'];
+export type AuftragDaten = Omit<AlterAuftrag, 'art'> & Omit<Terminauftrag, 'art'> & { art: AlterAuftrag['art'] | Terminauftrag['art'] };
 export type KalenderauftragZ = AuftragDaten & {
   /** Zeitpunkt (ISO) des Erteilens */
   erteilt: string;
@@ -195,7 +197,7 @@ export type KalenderauftragZ = AuftragDaten & {
 };
 
 export function auftraegeEntwickeln(m: Map<Id, KalenderauftragZ>, e: ZeitEvent): void {
-  if (e.typ === 'KalenderauftragErteilt') m.set(e.daten.auftragId, { ...e.daten, erteilt: e.zeit ?? '', erledigt: null });
+  if (e.typ === 'KalenderauftragErteilt' || e.typ === 'TerminauftragErteilt') m.set(e.daten.auftragId, { ...e.daten, erteilt: e.zeit ?? '', erledigt: null });
   if (e.typ === 'KalenderauftragErledigt') {
     const a = m.get(e.daten.auftragId);
     if (a && !a.erledigt) m.set(a.auftragId, { ...a, erledigt: { ok: e.daten.ok, meldung: e.daten.meldung, geraet: e.daten.geraet, zeit: e.zeit ?? '' } });
