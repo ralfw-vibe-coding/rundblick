@@ -183,6 +183,7 @@ export function phoneStarten(body: Body, wurzel: HTMLElement, pwa: Pwa): void {
     const html = z.sicht === 'liste' ? await liste() : z.sicht === 'board' ? await board() : z.sicht === 'kalender' ? await kal.html() : await logbuch();
     if (nr !== lauf) return; // inzwischen neuer Auftrag
     const zuNeu = (await body.datenstand()).zuNeu;
+    const kalFehler = kal.neueFehler(await body.einstellungen()).length > 0;
     if (nr !== lauf) return;
     // Schema-Schutz: ein anderes Gerät ist neuer → Hinweis statt stillem Weglassen
     haupt.innerHTML = (zuNeu ? `<div class="veraltet" data-neu-laden>Ein anderes Gerät nutzt eine neuere Rundblick-Version. Tippen zum Neuladen.</div>` : '') + html;
@@ -190,6 +191,7 @@ export function phoneStarten(body: Body, wurzel: HTMLElement, pwa: Pwa): void {
     const sp = haupt.querySelector('.spalten'); if (sp) sp.scrollLeft = links;
     if (fokusSel) { const f = haupt.querySelector<HTMLInputElement>(fokusSel[0]); if (f) { f.value = fokusSel[1]; f.focus(); if (fokusSel[2] !== null) f.setSelectionRange(fokusSel[2], fokusSel[2]); } }
     reiter.querySelectorAll<HTMLElement>('button').forEach(b => b.classList.toggle('an', b.dataset.sicht === z.sicht));
+    reiter.querySelector('[data-sicht=kalender]')!.classList.toggle('fehler', kalFehler);
     wischenAnbinden(); ziehenAnbinden(); punkteAnbinden();
     if (z.sicht === 'kalender') kal.nachZeichnen(haupt);
   }

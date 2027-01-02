@@ -146,6 +146,13 @@ describe('vom Phone als Auftrag', () => {
     await mac.synchronisieren(); await ruhe();
     expect(await offene()).toBe(0);
     expect((await phone.einstellungen()).kalenderquelle.fehler).toContainEqual(expect.objectContaining({ art: 'aendern', meldung: 'nicht erlaubt' }));
+    // erneut beauftragt → der alte Fehlschlag ist überholt
+    const f = (await phone.einstellungen()).kalenderquelle.fehler.find(x => x.art === 'aendern')!;
+    expect(f).toMatchObject({ id: expect.any(String), geraet: 'mac-a', termin: { datum: expect.any(String) } });
+    expect(Object.keys(f.gewuenscht).length).toBeGreaterThan(0);
+    const alt = dom.kalenderauftraege().find(a => a.auftragId === f.id)!;
+    dom.kalenderauftragErteilen({ auftragId: 'nochmal', art: 'loeschen', kalender: alt.kalender, termin: alt.termin! });
+    expect((await phone.einstellungen()).kalenderquelle.fehler.map(x => x.art)).toEqual(['anlegen']);
   });
 
   it('Domain lehnt unvollständige Terminaufträge ab', () => {

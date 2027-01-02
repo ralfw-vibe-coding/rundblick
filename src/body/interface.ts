@@ -111,6 +111,15 @@ export type NotizDetails = { id: Id; text: string; tags: string[]; datum: Datum;
 
 export type KalenderEintrag = { id: string; name: string; konto: string; farbe: string; sichtbar: boolean; belegt: boolean; schreibbar: boolean };
 
+/** Kalender-Auftrag, den ein Mac nicht ausführen konnte */
+export type AuftragFehler = {
+  id: Id; art: 'spiegeln' | 'verschieben' | 'loeschen' | 'anlegen' | 'aendern'; titel: string; kalender: string; meldung: string; zeit: string; geraet: string;
+  /** wo der Termin steht (bzw. beim Anlegen/Spiegeln: stehen sollte) */
+  termin: { datum: Datum; start: Uhrzeit | null } | null;
+  /** was sich ändern sollte – damit Eingetipptes nicht verloren geht */
+  gewuenscht: { titel?: string; ort?: string; notiz?: string; zeit?: { datum: Datum; start: Uhrzeit | null; dauer?: Minuten; tage?: number } };
+};
+
 export type EinstellungenDto = {
   /** die drei Spaltengruppen in fester Reihenfolge mit ihren (ggf. umbenannten) Namen */
   kategorien: { id: KategorieId; name: string }[];
@@ -125,7 +134,8 @@ export type EinstellungenDto = {
   /** woher die externen Kalender kommen: direkt (EventKit …) oder aus der Ablage eines Macs; offene/fehlgeschlagene Aufträge */
   kalenderquelle: {
     art: 'direkt' | 'ablage'; herkunft: { geraet: string; zeit: string } | null; offeneAuftraege: number;
-    fehler: { art: 'spiegeln' | 'verschieben' | 'loeschen' | 'anlegen' | 'aendern'; titel: string; meldung: string; zeit: string }[];
+    /** letzte 7 Tage, neueste zuerst; überholte (danach erneut beauftragt) fehlen */
+    fehler: AuftragFehler[];
   };
   datenordner: string;
   geraet: string;

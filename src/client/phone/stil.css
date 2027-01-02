@@ -438,3 +438,14 @@
 .md-hilfe .md .an span { text-decoration: line-through; color: var(--mute); }
 .md-hilfe .md a { color: var(--own); text-decoration: underline; }
 .md-hilfe + p { font-size: 13px; color: var(--mute); }
+
+/* vom Mac nicht ausgeführte Kalender-Aufträge */
+.k-fehlhinweis { flex: none; display: flex; align-items: center; gap: 8px; margin: 0 12px 8px; padding: 9px 11px; border: 0; border-radius: 10px; background: #fff6e6; color: #8a5a00; font: inherit; font-size: 13px; text-align: left; }
+.k-fehlhinweis span { flex: 1; }
+.k-fehlhinweis svg.lucide { width: 16px; height: 16px; flex: none; }
+.reiter button.fehler { position: relative; }
+.reiter button.fehler::after { content: ''; position: absolute; top: 2px; left: calc(50% + 10px); width: 8px; height: 8px; border-radius: 50%; background: #d98a00; }
+.k-fehl { background: #fff; border-radius: 10px; padding: 11px 12px; margin-bottom: 8px; font-size: 14px; display: flex; flex-direction: column; gap: 4px; overflow-wrap: anywhere; }
+.k-fehl span { font-size: 12px; color: var(--mute); }
+.k-wunsch div { white-space: pre-wrap; }
+.k-grund { color: #8a5a00; }

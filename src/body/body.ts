@@ -11,14 +11,14 @@ import type { Anhangspeicher } from '../providers/anhaenge/interface';
 import type { Einstellungen } from '../providers/einstellungen/interface';
 import type { IdGenerator } from '../providers/ids/interface';
 import type { KalenderAblage, KalenderCache, Kalenderquelle } from '../providers/kalender/interface';
-import { aenderungVon, auftragKontext, ausAuftrag, mitAuftraegen, offen, type ExternAnzeige } from './abfragen/auftraege';
+import { aenderungVon, auftragKontext, ausAuftrag, fehlgeschlagen, mitAuftraegen, offen, type ExternAnzeige } from './abfragen/auftraege';
 import type { Uhr } from '../providers/uhr/interface';
 import type { ExternerTermin, KalenderEinstellung, KalenderZugriff, TerminAenderung, TerminNeu } from '../schema/extern';
 import type { Datum, Minuten, Uhrzeit } from '../schema/werte';
 import { board, liste, zeile } from './abfragen/aufgaben';
 import { logbuch, tagsAusText } from './abfragen/logbuch';
 import { buchungDto, KALENDER_STANDARD, zeitraum } from './abfragen/zeitraum';
-import type { Bereich, Body, CommandStatus, EinstellungenDto, ErfassungVorschau, Layout, StatusInfo } from './interface';
+import type { AuftragFehler, Bereich, Body, CommandStatus, EinstellungenDto, ErfassungVorschau, Layout, StatusInfo } from './interface';
 import { parseErfassung } from './schnellerfassung/parse';
 
 export type BodyAbhaengigkeiten = {
@@ -648,8 +648,15 @@ export class RundblickBody implements Body {
     const alle = this.x.domain.kalenderauftraege(), seit = this.x.uhr.jetzt().getTime() - 7 * 86_400_000;
     return {
       art: this.x.kalender.art, herkunft: this.x.kalender.herkunft?.() ?? null, offeneAuftraege: offen(alle).length,
-      fehler: alle.filter(a => a.erledigt && !a.erledigt.ok && Date.parse(a.erledigt.zeit) >= seit)
-        .map(a => ({ art: a.art, titel: a.termin?.titel ?? a.neu?.titel ?? (a.buchungId ? this.x.domain.buchung(a.buchungId)?.titel ?? '' : ''), meldung: a.erledigt!.meldung, zeit: a.erledigt!.zeit })),
+      fehler: fehlgeschlagen(alle).filter(a => Date.parse(a.erledigt!.zeit) >= seit).flatMap((a): AuftragFehler[] => {
+        const b = a.art === 'spiegeln' ? this.x.domain.buchung(a.buchungId!) : null;
+        if (a.art === 'spiegeln' && (!b || b.verknuepfung)) return []; // Buchung weg oder inzwischen gespiegelt
+        const t = a.termin ?? a.neu ?? b, { ok: _, ...e } = a.erledigt!;
+        return [{
+          id: a.auftragId, art: a.art, titel: t?.titel ?? '', kalender: a.kalender.name, ...e, termin: t ? { datum: t.datum, start: t.start } : null,
+          gewuenscht: a.neu ? { ort: a.neu.ort, notiz: a.neu.notiz } : aenderungVon(a),
+        }];
+      }).sort((x, y) => y.zeit.localeCompare(x.zeit)),
     };
   }
 

@@ -27,6 +27,13 @@ export function auftragKontext(auftraege: KalenderauftragZ[], kalender: Kalender
   return { spiegelnWartet, spiegelnFehler };
 }
 
+/** fehlgeschlagene Aufträge ohne die überholten: wurde für denselben Termin bzw. dieselbe Buchung danach erneut etwas beauftragt, zählt nur das */
+export function fehlgeschlagen(auftraege: KalenderauftragZ[]): KalenderauftragZ[] {
+  const ziel = (a: KalenderauftragZ) => a.art === 'spiegeln' ? `b:${a.buchungId}` : a.termin?.terminId ? `t:${stammId(a.termin.terminId)}` : a.termin?.uid ? `u:${a.termin.uid}` : a.auftragId;
+  const letzter = new Map(auftraege.map(a => [ziel(a), a]));
+  return [...letzter.values()].filter(a => a.erledigt && !a.erledigt.ok);
+}
+
 const gleich = (t: ExternerTermin, v: NonNullable<KalenderauftragZ['termin']>) =>
   (!!v.terminId && stammId(t.id) === stammId(v.terminId)) || (!!v.uid && t.uid === v.uid && (t.start ? t.datum === v.datum && t.start === v.start : !v.start));
 

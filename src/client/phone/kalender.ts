@@ -3,7 +3,7 @@
 // Lange drücken = ziehen (Tag/Woche: Tag + Uhrzeit im 15-Minuten-Raster; Monat: nur der Tag), Tippen = Details.
 // Spiegeln, Verschieben und Löschen externer Termine gehen am Phone als Aufträge an einen Mac (macht der Body).
 import { dauerText, differenz, kurz, minuten, MON_LANG, montag, plusTage, uhrzeit, WT, WT_LANG, wochentag } from '../../basis/datum';
-import type { Body, BuchungDto, CommandStatus, ExternDto, Tag } from '../../body/interface';
+import type { AuftragFehler, Body, BuchungDto, EinstellungenDto, CommandStatus, ExternDto, Tag } from '../../body/interface';
 import { I } from './icons';
 
 export type KalenderAnsicht = 'tag' | 'woche' | 'monat';
@@ -23,6 +23,7 @@ export type KalenderKontext = {
 };
 
 const SCHLUESSEL = 'rundblick.phone.kalender';
+const SCHLUESSEL_GELESEN = 'rundblick.phone.kalenderfehler';
 const STD_H = { tag: 52, woche: 44 } as const;
 const VIERTEL = Array.from({ length: 96 }, (_, i) => i * 15);
 const DAUERN = [15, 30, 45, 60, 90, 120, 180, 240, 300, 360, 480];
@@ -123,12 +124,42 @@ export function phoneKalender(k: KalenderKontext) {
     return `<div class="k-monat"><div class="k-mk">${WT.map(w => `<div>${w}</div>`).join('')}</div><div class="k-mg">${zellen}</div></div>`;
   }
 
+  // ---------------- Vom Mac nicht ausgeführte Aufträge ----------------
+  const gelesen = (): string[] => { try { return JSON.parse(localStorage.getItem(SCHLUESSEL_GELESEN) ?? '[]') as string[]; } catch { return []; } };
+  /** Fehlschläge, die an diesem Gerät noch nicht mit „Verstanden“ quittiert sind */
+  const neueFehler = (e: EinstellungenDto): AuftragFehler[] => { const g = gelesen(); return e.kalenderquelle.art === 'ablage' ? e.kalenderquelle.fehler.filter(f => !g.includes(f.id)) : []; };
+  let gezeigt: string[] = [];
+  async function fehlerBlatt(): Promise<void> {
+    const fehler = neueFehler(await body.einstellungen());
+    gezeigt = fehler.map(f => f.id);
+    const wann = (t: { datum: string; start: string | null }) => `${WT[wochentag(t.datum)]} ${kurz(t.datum)}${t.start ? ` ${t.start}` : ''}`;
+    const was = { anlegen: 'Nicht angelegt', aendern: 'Nicht geändert', verschieben: 'Nicht verschoben', loeschen: 'Nicht gelöscht', spiegeln: 'Nicht gespiegelt' };
+    const zeile = (f: AuftragFehler) => {
+      const g = f.gewuenscht;
+      const wunsch = [
+        g.titel ? `Titel: ${g.titel}` : '',
+        g.zeit ? `Zeit: ${wann(g.zeit)}${g.zeit.start ? '' : ' ganztägig'}${g.zeit.dauer ? `, ${dauerText(g.zeit.dauer)}` : ''}${(g.zeit.tage ?? 1) > 1 ? `, ${g.zeit.tage} Tage` : ''}` : '',
+        g.ort ? `Ort: ${g.ort}` : g.ort === '' && f.art === 'aendern' ? 'Ort entfernen' : '',
+        g.notiz ? `Notiz: ${g.notiz}` : g.notiz === '' && f.art === 'aendern' ? 'Notiz entfernen' : '',
+      ].filter(Boolean);
+      return `<div class="k-fehl"><b>${was[f.art]}: ${esc(f.titel)}</b>
+        <span>${[f.termin ? wann(f.termin) : '', esc(f.kalender)].filter(Boolean).join(' · ')}</span>
+        ${wunsch.length ? `<div class="k-wunsch"><span>Gewünscht war</span>${wunsch.map(w => `<div>${esc(w)}</div>`).join('')}</div>` : ''}
+        <div class="k-grund">${esc(f.meldung || 'Der Kalender hat die Änderung abgelehnt.')}</div>
+        <span>${esc(f.geraet)}, ${new Date(f.zeit).toLocaleString('de-DE', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' })}</span></div>`;
+    };
+    k.blattAuf(`<div class="griff"></div><div class="bk">Nicht übernommen<button data-blatt-zu>Später</button></div><div class="angaben">
+      ${fehler.map(zeile).join('')}
+      <div class="einst-hinweis">Der Mac konnte das in Google/iCloud nicht ausführen. Im Kalender steht der bisherige Stand.</div>
+      <button class="einst-knopf" data-k-verstanden>${I.haken}Verstanden</button></div>`);
+  }
+
   async function html(): Promise<string> {
     if (!z.heute) z.heute = (await body.heute()).datum;
     const [von, bis] = bereich();
     const [zr, e] = await Promise.all([body.zeitraum({ von, bis }), body.einstellungen()]);
     z.heute = zr.heute;
-    const q = e.kalenderquelle;
+    const q = e.kalenderquelle, nf = neueFehler(e);
     const stand = q.herkunft ? (() => { const min = Math.round((Date.now() - Date.parse(q.herkunft.zeit)) / 60000); return `Kalender von ${esc(q.herkunft.geraet)} · ${min < 1 ? 'gerade eben' : min < 60 ? `vor ${min} Min.` : new Date(q.herkunft.zeit).toLocaleString('de-DE', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' })}`; })()
       : q.art === 'ablage' ? 'Noch kein Kalender-Stand – Rundblick am Mac starten' : '';
     const inhalt = z.ansicht === 'monat' ? monat(zr.tage) : zeitraster(zr.tage, STD_H[z.ansicht], e.tageszeit);
@@ -137,6 +168,7 @@ export function phoneKalender(k: KalenderKontext) {
         <button class="k-nav" data-k-nav="-1">${I.zurueck}</button><button class="k-heute" data-k-nav="0">Heute</button><button class="k-nav" data-k-nav="1">${I.rechts}</button>
         <button class="k-neu" data-k-neu title="Neuer Termin">${I.plus}</button></div>
       <div class="k-titel">${titel()}${stand || q.offeneAuftraege ? `<span class="k-stand">${stand}${q.offeneAuftraege ? ` · ${q.offeneAuftraege > 1 ? `${q.offeneAuftraege} Aufträge warten` : '1 Auftrag wartet'}` : ''}</span>` : ''}</div>
+      ${nf.length ? `<button class="k-fehlhinweis" data-k-fehler>${I.warnung}<span>${nf.length > 1 ? `${nf.length} Änderungen` : '1 Änderung'} nicht in Google/iCloud übernommen</span>${I.rechts}</button>` : ''}
       <div class="k-inhalt ${z.ansicht}">${inhalt}</div>`;
   }
 
@@ -356,6 +388,8 @@ export function phoneKalender(k: KalenderKontext) {
   async function klick(t: HTMLElement, y: number): Promise<boolean> {
     const q = <T extends HTMLElement = HTMLElement>(s: string) => t.closest<T>(s);
     // nur eigene Klicks: Leiste/Inhalt des Kalenders, das Kalender-Detail, das Blatt „Neuer Termin“
+    if (q('[data-k-fehler]')) { await fehlerBlatt(); return true; }
+    if (q('[data-k-verstanden]')) { localStorage.setItem(SCHLUESSEL_GELESEN, JSON.stringify([...gelesen(), ...gezeigt].slice(-200))); k.blattZu(); k.neuZeichnen(); return true; }
     if (!q('.k-leiste, .k-inhalt, [data-k-anlegen]') && !(z.detail && q('.detail'))) return false;
     if (klickSperre) return true;
     if (q('[data-k-ansicht]')) { z.ansicht = q('[data-k-ansicht]')!.dataset.kAnsicht as KalenderAnsicht; z.scrollTop = null; merken(); k.neuZeichnen(); return true; }
@@ -436,7 +470,7 @@ export function phoneKalender(k: KalenderKontext) {
     return false;
   }
 
-  return { html, nachZeichnen, ziehenAnbinden, klick, aendern, zweistufig, detailOffen: () => z.detail !== null, detailNeu: () => { if (z.detail) void detailZeigen(); } };
+  return { neueFehler, html, nachZeichnen, ziehenAnbinden, klick, aendern, zweistufig, detailOffen: () => z.detail !== null, detailNeu: () => { if (z.detail) void detailZeigen(); } };
 }
 
 export type PhoneKalender = ReturnType<typeof phoneKalender>;
