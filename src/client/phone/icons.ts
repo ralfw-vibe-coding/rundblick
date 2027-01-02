@@ -1,7 +1,7 @@
 // Symbole der Phone App – ausschließlich Lucide, als SVG-Strings (Klasse „lucide“ wie im Entwurf).
 import {
   Archive, ArrowUpToLine, Calendar, CalendarClock, Check, ChevronLeft, ChevronRight, ChevronUp, Circle, CircleArrowDown, CircleCheck, Cloud,
-  CloudCheck, CloudOff, CloudUpload, Diamond, Eye, HardDrive, ImagePlus, List, Lock, LogIn, MapPin, NotebookPen, Plus, RefreshCw, Repeat, Search,
+  CloudCheck, CloudOff, CloudUpload, Diamond, Eye, HardDrive, ImagePlus, Info, List, Lock, LogIn, MapPin, NotebookPen, Plus, RefreshCw, Repeat, Search,
   Settings, SquareCheck, SquareKanban, StickyNote, Trash2, X,
 } from 'lucide';
 
@@ -13,7 +13,7 @@ export const I = {
   archiv: svg(Archive), kalender: svg(Calendar), nachOben: svg(ArrowUpToLine), wiedervorlage: svg(CalendarClock), wiederholung: svg(Repeat), haken: svg(Check), zurueck: svg(ChevronLeft),
   rechts: svg(ChevronRight), hoch: svg(ChevronUp), kreis: svg(Circle), update: svg(CircleArrowDown), erledigt: svg(CircleCheck), wolke: svg(Cloud),
   wolkeOk: svg(CloudCheck), wolkeAus: svg(CloudOff), wolkeHoch: svg(CloudUpload), frist: svg(Diamond), gesehen: svg(Eye), speicher: svg(HardDrive),
-  bildNeu: svg(ImagePlus), liste: svg(List), schloss: svg(Lock), anmelden: svg(LogIn), ort: svg(MapPin), logbuch: svg(NotebookPen), plus: svg(Plus),
+  info: svg(Info), bildNeu: svg(ImagePlus), liste: svg(List), schloss: svg(Lock), anmelden: svg(LogIn), ort: svg(MapPin), logbuch: svg(NotebookPen), plus: svg(Plus),
   abgleichen: svg(RefreshCw), suche: svg(Search), einstellungen: svg(Settings), punkt: svg(SquareCheck), board: svg(SquareKanban), notiz: svg(StickyNote),
   muell: svg(Trash2), x: svg(X),
 };

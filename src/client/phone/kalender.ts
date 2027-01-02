@@ -269,7 +269,7 @@ export function phoneKalender(k: KalenderKontext) {
           <div class="feld"><label>Kapazität</label><label class="wert k-check"><input type="checkbox" data-kb="belegt" ${b.belegt ? 'checked' : ''}>belegt</label></div></div>
         ${b.aufgabeId ? `<div class="feld"><label>Aufgabe</label><button class="wert k-link" data-aufgabe="${b.aufgabeId}">${I.liste}${esc(b.aufgabentitel ?? '')}</button></div>` : ''}
         <div class="feld"><label>Google / iCloud</label>${spiegel}</div>
-        <div class="feld"><label>Notiz</label><textarea class="k-notiz" data-k-notiz placeholder="Notiz …">${esc(b.beschreibung)}</textarea></div>
+        <div class="feld"><label>Notiz <button class="md-info" data-md-hilfe>${I.info}</button></label><textarea class="k-notiz" data-k-notiz placeholder="Notiz …">${esc(b.beschreibung)}</textarea></div>
       </div>`;
     k.detail.classList.add('offen');
     k.detail.querySelectorAll<HTMLInputElement>('input[type=date][data-wert]').forEach(f => { f.value = f.dataset.wert!; });

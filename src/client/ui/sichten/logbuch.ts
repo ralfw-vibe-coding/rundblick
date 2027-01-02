@@ -1,6 +1,7 @@
 // Sicht: Logbuch – was an einem Tag abgehakt wurde (Aufgaben, Checklisten-Punkte) und Notizen.
 // Endlos: neuester Tag oben, beim Scrollen werden ältere Tage nachgeladen. Oben: Notiz schreiben (↵ speichert,
 // ⇧↵ neue Zeile, #tags werden übernommen), Filter, Sprung zu einem Datum.
+import { mdHilfeKnopf } from '../notiz';
 import { jahr, MON_LANG, monat, relativ, tagImMonat, WT_LANG, wochentag } from '../../../basis/datum';
 import type { Bereich, LogEintrag, Logbuch } from '../../../body/interface';
 import { body } from '../body';
@@ -47,7 +48,7 @@ export class LogbuchSicht implements Sicht {
   private geruest(el: HTMLElement): void {
     el.innerHTML = `<div class="logbuch">
       <div class="lb-kopf">
-        <div class="lb-neu">${I.notiz}<textarea rows="1" placeholder="Notiz für heute …  (↵ speichert, ⇧↵ neue Zeile, #tag)"></textarea></div>
+        <div class="lb-neu">${I.notiz}<textarea rows="1" placeholder="Notiz für heute …  (↵ speichert, ⇧↵ neue Zeile, #tag)"></textarea>${mdHilfeKnopf()}</div>
         <div class="lb-werkzeug">
           <input class="lb-filter" placeholder="Filtern: Text, #tag …" value="${esc(this.z.filter ?? '')}">
           <button class="btn lb-heute" title="Zurück zu heute" hidden>Heute</button>

@@ -98,6 +98,8 @@ Architektur und Entscheidungen: `requirements/design.html` (Abschnitte 13–15).
 - Feldbezeichnungen klein und dezent: normale Schreibweise (keine Versalien), 11 px, hellgrau, ohne Sperrung.
 - Verantwortlich, Ort, Tags sind **Chip-Felder** mit Vorschlägen; ↵ macht einen Chip mit ×; **Cursor bleibt nach ↵ im Feld**; Verantwortlich/Ort je ein Wert (neue Eingabe ersetzt), Tags mehrere; kein Platzhaltertext, sobald ein Chip gesetzt ist; Felder einzeilig, lange Chips mit „…“.
 - **Notiz mit Markdown** (fett, kursiv, Links, Listen, abhakbare Checklisten): leer → Bearbeiten-Modus mit Cursor darin beim Öffnen; sonst Ansicht, in der man abhaken kann; ✎ oder Doppelklick → Bearbeiten.
+- **Checklisten** (Nutzer 2.1.2027): Kurzform **„! Punkt“** am Zeilenanfang, beim Speichern durch `- [ ] Punkt` ersetzt (Body, alle Notizfelder außer externen Terminen; `checklistenNormalisieren` in `basis/markdown.ts`). Gelesen wird großzügig (`-[]`, geschütztes Leerzeichen, Gedankenstrich, ohne Strich) – immer über die Funktionen dort, keine eigenen Regexe. Phone: Kästchen samt Rand hakt ab, Text daneben öffnet das Bearbeiten.
+- **Formatierungshilfe:** Lucide `Info` am Notizfeld (Desktop neben der Bezeichnung und im Logbuch-Eingabefeld, Phone oben rechts im Notizfeld) → Popup bzw. Blatt mit Eingabe und Ergebnis (`markdownHilfeHtml`).
 - **Bilder an der Notiz:** per Drag & Drop auf die Schublade oder ⌘V; Vorschau unter der Notiz mit **Nummer im Kreis**; „×“ (zweistufig) löscht; Klick → Großansicht. Dateien in `<datenordner>/anhaenge/<id>`, Events `AnhangHinzugefuegt`/`AnhangEntfernt`.
 
 **Fachlich**

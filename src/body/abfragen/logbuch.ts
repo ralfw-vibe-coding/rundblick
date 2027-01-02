@@ -1,6 +1,7 @@
 // Pure Funktion: das Logbuch – was an welchem Tag abgehakt wurde, dazu die Notizen.
 // Abgeschlossene Aufgaben und abgehakte Checklisten-Punkte stehen am Tag (lokale Zeit) ihres Abhakens;
 // Notizen an ihrem Datum. Tage und Einträge innerhalb eines Tages: umgekehrt chronologisch (neuester oben). Verworfene Aufgaben fehlen; archivierte bleiben (das Logbuch ist Geschichte).
+import { titelzeile } from '../../basis/markdown';
 import { fmt, uhrzeit } from '../../basis/datum';
 import type { AufgabeZ, NotizZ } from '../../domain/interface';
 import type { Datum } from '../../schema/werte';
@@ -15,7 +16,7 @@ export function lokal(iso: string): { datum: Datum; uhrzeit: string } {
 /** erste nichtleere Zeile ohne Markdown-Überschrift = Titel; Rest als einzeilige Vorschau */
 export function notizTitel(text: string): { titel: string; vorschau: string } {
   const zeilen = text.split('\n').map(z => z.trim()).filter(Boolean);
-  const titel = (zeilen[0] ?? '').replace(/^#+\s*/, '');
+  const titel = titelzeile(zeilen[0] ?? '');
   const vorschau = zeilen.slice(1).join(' ').replace(/[*_`#>]|\[( |x|X)\]/g, '').replace(/\s+/g, ' ').trim();
   return { titel, vorschau: vorschau.length > 160 ? vorschau.slice(0, 159) + '…' : vorschau };
 }

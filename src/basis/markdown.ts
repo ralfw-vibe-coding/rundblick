@@ -2,6 +2,7 @@
 //   **fett**, *kursiv* / _kursiv_, ~~durchgestrichen~~, `Code`, [Link](https://…), nackte URLs (Erkennungszeichen „://“,
 //   jedes Schema außer javascript/data/vbscript – z. B. obsidian://, things://),
 //   - Listen / * Listen, 1. nummerierte Listen, - [ ] / - [x] Checklisten (abhakbar), # Überschriften.
+// „! Punkt“ ist die Kurzform für „- [ ] Punkt“; beim Speichern wird sie ersetzt (checklistenNormalisieren).
 // HTML im Text wird immer maskiert. Checklisten-Einträge tragen data-zeile = Zeilennummer im Quelltext.
 
 // Schema mit „://“; gefährliche Schemata ausgeschlossen
@@ -25,6 +26,32 @@ export function inline(text: string): string {
   return s.replace(/\u0001(\d+)\u0001/g, (_m, i: string) => links[Number(i)]!).replace(/\u0000(\d+)\u0000/g, (_m, i: string) => `<code>${codes[Number(i)]}</code>`);
 }
 
+// Checklisten-Zeile, großzügig gelesen: auch ohne Leerzeichen („-[]“), mit geschütztem Leerzeichen in der Klammer (eingefügter Text),
+// mit Gedankenstrich (Autokorrektur) oder ganz ohne Strich; „! Punkt“ = offener Punkt. Kein Treffer bei Links „- [x](…)“.
+const CHECK = /^(\s*)(?:(?:[-*•–—]\s*)?\[([ \u00a0xX]?)\](?!\()|!(?=\s+\S))\s*(.*)$/;
+function checkLesen(zeile: string): { einzug: string; an: boolean; text: string } | null {
+  const m = zeile.match(CHECK);
+  return m ? { einzug: m[1]!, an: /x/i.test(m[2] ?? ''), text: m[3]! } : null;
+}
+const checkZeile = (c: { einzug: string; an: boolean; text: string }) => `${c.einzug}- [${c.an ? 'x' : ' '}] ${c.text}`;
+
+/** Bringt Checklisten-Zeilen in die Form „- [ ] …“ bzw. „- [x] …“ – ersetzt auch die Kurzform „! …“. Alles andere bleibt. */
+export const checklistenNormalisieren = (quelle: string): string => quelle.split('\n').map(z => { const c = checkLesen(z); return c ? checkZeile(c) : z; }).join('\n');
+
+/** Entfernt Checklisten-Punkte mit diesem Text */
+export const ohneChecklistenpunkt = (quelle: string, text: string): string =>
+  quelle.split('\n').filter(z => checkLesen(z)?.text.trim() !== text.trim()).join('\n');
+
+/** Titel aus einer Textzeile: ohne Überschrift- bzw. Checklisten-Zeichen davor */
+export const titelzeile = (zeile: string): string => (checkLesen(zeile)?.text ?? zeile.replace(/^\s*#+\s*/, '')).trim();
+
+/** Kurze Erklärung der unterstützten Formatierung (Popup am Notizfeld): links die Eingabe, rechts das Ergebnis */
+export function markdownHilfeHtml(): string {
+  const beispiele = ['! einkaufen', '- [x] erledigt', '- Listenpunkt', '1. nummeriert', '**fett**', '*kursiv*', '~~gestrichen~~', '`Code`', '# Überschrift', '[Text](https://…)', 'https://…'];
+  return `<table class="md-hilfe">${beispiele.map(b => `<tr><td><code>${esc(b)}</code></td><td class="md">${markdownHtml(b).replace('<input ', '<input disabled ').replace(/<a [^>]*>/g, '<a>')}</td></tr>`).join('')}</table>
+    <p>„! “ am Zeilenanfang wird beim Speichern zu „- [ ] “ – einem Punkt zum Abhaken.</p>`;
+}
+
 type Block = { art: 'p' | 'ul' | 'ol' | 'check'; zeilen: { text: string; nr: number; an?: boolean }[] };
 
 export function markdownHtml(quelle: string): string {
@@ -45,9 +72,9 @@ export function markdownHtml(quelle: string): string {
     block!.zeilen.push(z);
   };
   zeilen.forEach((zeile, nr) => {
-    let m: RegExpMatchArray | null;
+    let m: RegExpMatchArray | null, c: ReturnType<typeof checkLesen>;
     if (!zeile.trim()) schliessen();
-    else if ((m = zeile.match(/^\s*[-*]\s+\[( |x|X)\]\s?(.*)$/))) hinzu('check', { text: m[2]!, nr, an: m[1] !== ' ' });
+    else if ((c = checkLesen(zeile))) hinzu('check', { text: c.text, nr, an: c.an });
     else if ((m = zeile.match(/^\s*[-*]\s+(.*)$/))) hinzu('ul', { text: m[1]!, nr });
     else if ((m = zeile.match(/^\s*\d+[.)]\s+(.*)$/))) hinzu('ol', { text: m[1]!, nr });
     else if ((m = zeile.match(/^(#{1,3})\s+(.*)$/))) { schliessen(); html.push(`<h${m[1]!.length + 3}>${inline(m[2]!)}</h${m[1]!.length + 3}>`); }
@@ -62,7 +89,8 @@ export function checkboxUmschalten(quelle: string, nr: number): string {
   const zeilen = quelle.split('\n');
   const z = zeilen[nr];
   if (z === undefined) return quelle;
-  zeilen[nr] = z.replace(/^(\s*[-*]\s+\[)( |x|X)(\])/, (_m, a: string, x: string, b: string) => a + (x === ' ' ? 'x' : ' ') + b);
+  const c = checkLesen(z);
+  if (c) zeilen[nr] = checkZeile({ ...c, an: !c.an });
   return zeilen.join('\n');
 }
 
@@ -70,8 +98,8 @@ export function checkboxUmschalten(quelle: string, nr: number): string {
 export function checklistenpunkte(quelle: string): { text: string; erledigt: boolean }[] {
   const r: { text: string; erledigt: boolean }[] = [];
   for (const z of quelle.split('\n')) {
-    const m = z.match(/^\s*[-*]\s+\[( |x|X)\]\s+(.*\S)\s*$/);
-    if (m) r.push({ text: m[2]!, erledigt: m[1] !== ' ' });
+    const c = checkLesen(z);
+    if (c?.text.trim()) r.push({ text: c.text.trim(), erledigt: c.an });
   }
   return r;
 }

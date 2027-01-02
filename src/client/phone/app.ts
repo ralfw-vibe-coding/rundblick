@@ -3,7 +3,7 @@
 // unten Liste · Board · Logbuch, Aufgabe als Vollbild, Angaben und Einstellungen als Schublade,
 // Wischen (Archiv/Gesehen/Mülleimer, zweistufig), lange drücken = ziehen, Suche nach Herunterziehen.
 import { differenz, kurz, WT, wochentag } from '../../basis/datum';
-import { checkboxUmschalten, markdownHtml } from '../../basis/markdown';
+import { checkboxUmschalten, markdownHilfeHtml, markdownHtml, ohneChecklistenpunkt } from '../../basis/markdown';
 import type { AbgleichStand, AufgabeDetails, AufgabeZeile, Board, Body, CommandStatus, LogbuchTag, StatusInfo } from '../../body/interface';
 import { wiederholungFelder, wiederholungFreigeben, wiederholungLesen } from '../wiederholung';
 import { I } from './icons';
@@ -205,6 +205,9 @@ export function phoneStarten(body: Body, wurzel: HTMLElement, pwa: Pwa): void {
 
   // ---------------- Aufgabe (Vollbild) ----------------
   let detailDaten: AufgabeDetails | null = null;
+  /** Text der offenen Logbuch-Notiz (zum Abhaken) */
+  let notizText = '';
+  const HILFE = `<button class="md-info" data-md-hilfe title="Formatierung">${I.info}</button>`;
   async function detailZeigen(): Promise<void> {
     if (!z.detail) { detail.classList.remove('offen'); return; }
     if (z.detail.art === 'notiz') return notizZeigen(z.detail.id);
@@ -212,12 +215,12 @@ export function phoneStarten(body: Body, wurzel: HTMLElement, pwa: Pwa): void {
     if (!a) { z.detail = null; detail.classList.remove('offen'); return; }
     detailDaten = a;
     const notiz = z.notizBearbeiten
-      ? `<textarea class="notiz-text" data-notiz-text placeholder="Notiz … **fett**, *kursiv*, - Liste, - [ ] Punkt, Links mit ://">${esc(a.beschreibung)}</textarea>`
+      ? `<textarea class="notiz-text" data-notiz-text placeholder="Notiz … - Liste, ! Punkt zum Abhaken, **fett**">${esc(a.beschreibung)}</textarea>`
       : `<div class="md" data-notiz-ansicht>${a.beschreibung.trim() ? markdownHtml(a.beschreibung) : '<span class="leer-notiz">Notiz …</span>'}</div>`;
     detail.innerHTML = `<div class="kopf"><button class="knopf" data-zurueck>${I.zurueck}</button><span style="flex:1"></span><button class="knopf" data-arch="${a.id}">${I.archiv}</button><button class="knopf muell2" data-zweistufig="detail-loeschen:${a.id}">${I.muell}</button></div>
       <div class="koerper">
         <div style="display:flex;gap:10px;align-items:flex-start"><button class="kreis" data-kreis="${a.id}" data-fertig="${a.abgeschlossen ? 1 : 0}" style="margin-top:2px">${a.abgeschlossen ? I.erledigt : I.kreis}</button><textarea class="titel-feld" rows="1" data-titel>${esc(a.titel)}</textarea></div>
-        <div class="notiz gross ${z.notizBearbeiten ? 'bearbeiten' : ''}">${notiz}</div>
+        <div class="notiz gross ${z.notizBearbeiten ? 'bearbeiten' : ''}">${HILFE}${notiz}</div>
         <div class="feld"><div class="bilder">${a.anhangliste.map((b, i) => `<div class="bild" data-bild="${i}" data-anhang="${b.id}"><b>${b.nr}</b></div>`).join('')}
           <label class="neu" title="Foto aufnehmen oder auswählen">${I.bildNeu}<input type="file" accept="image/*" multiple data-bild-neu hidden></label></div></div>
         <div class="kurzinfo" data-angaben>${zusammenfassung(a)}<span class="chev">${I.hoch}</span></div>
@@ -259,8 +262,9 @@ export function phoneStarten(body: Body, wurzel: HTMLElement, pwa: Pwa): void {
   async function notizZeigen(id: string): Promise<void> {
     const n = await body.notiz({ notizId: id });
     if (!n) { z.detail = null; detail.classList.remove('offen'); return; }
+    notizText = n.text;
     detail.innerHTML = `<div class="kopf"><button class="knopf" data-zurueck>${I.zurueck}</button><span style="flex:1;color:var(--mute);font-size:13px">${tagName(n.datum)}${n.tags.length ? ' · ' + n.tags.map(t => '#' + esc(t)).join(' ') : ''}</span><button class="knopf muell2" data-zweistufig="notiz-loeschen:${n.id}">${I.muell}</button></div>
-      <div class="koerper"><div class="notiz gross ${z.notizBearbeiten ? 'bearbeiten' : ''}">${z.notizBearbeiten
+      <div class="koerper"><div class="notiz gross ${z.notizBearbeiten ? 'bearbeiten' : ''}">${HILFE}${z.notizBearbeiten
         ? `<textarea class="notiz-text" data-notiztext-log>${esc(n.text)}</textarea>`
         : `<div class="md" data-notiz-ansicht>${markdownHtml(n.text)}</div>`}</div></div>`;
     detail.classList.add('offen');
@@ -389,7 +393,7 @@ export function phoneStarten(body: Body, wurzel: HTMLElement, pwa: Pwa): void {
       const [aufgabeId, text] = rest.split(/\|(.*)/s) as [string, string];
       const a = await body.aufgabe({ aufgabeId });
       if (a) {
-        const beschreibung = a.beschreibung.split('\n').filter(l => { const m = l.match(/^\s*[-*]\s+\[( |x|X)\]\s?(.*)$/); return !m || m[2]!.trim() !== text.trim(); }).join('\n');
+        const beschreibung = ohneChecklistenpunkt(a.beschreibung, text);
         pruefe(await body.aufgabeAendern({ aufgabeId, aenderungen: { beschreibung } }), 'Punkt gelöscht');
       }
     } else if (art === 'bild-loeschen') {
@@ -542,6 +546,13 @@ export function phoneStarten(body: Body, wurzel: HTMLElement, pwa: Pwa): void {
   }
 
   // ---------------- Klicks ----------------
+  // Formatierungshilfe: schon beim Antippen öffnen – das Verlassen des Notizfelds zeichnet die Ansicht samt Knopf neu, ein click ginge verloren
+  bs.addEventListener('mousedown', e => {
+    if (!(e.target as HTMLElement).closest('[data-md-hilfe]')) return;
+    e.preventDefault();
+    (document.activeElement as HTMLElement | null)?.blur();
+    blattAuf(`<div class="griff"></div><div class="bk">Formatierung<button data-blatt-zu>Fertig</button></div>${markdownHilfeHtml()}`);
+  });
   bs.addEventListener('click', async e => {
     const t = e.target as HTMLElement;
     const q = <T extends HTMLElement = HTMLElement>(s: string) => t.closest<T>(s);
@@ -551,6 +562,7 @@ export function phoneStarten(body: Body, wurzel: HTMLElement, pwa: Pwa): void {
     if (fragen) fragenZurueck();
     if (abmeldenFragen && !q('[data-abmelden]')) { abmeldenFragen = false; clearTimeout(abmeldenUhr); if (einstOffen && q('.blatt')) { void einstellungen(); return; } }
 
+    if (q('[data-md-hilfe]')) return;
     if (q('[data-verbinden]')) { pruefe(await body.abgleichVerbinden()); return; }
     if (await kal.klick(t, e.clientY)) return;
     if (q('[data-sicht]')) { z.sicht = q('[data-sicht]')!.dataset.sicht as Sicht; z.suche = false; z.filter = ''; merken(); void zeichnen(); return; }
@@ -605,10 +617,17 @@ export function phoneStarten(body: Body, wurzel: HTMLElement, pwa: Pwa): void {
     if (q('[data-zurueck]')) { (document.activeElement as HTMLElement | null)?.blur(); setTimeout(detailSchliessen, 0); return; }
     if (q('[data-angaben]')) { void angabenBlatt(); return; }
     if (q('[data-notiz-ansicht] a')) return; // Link öffnet sich
-    if (q('[data-notiz-ansicht] input[data-zeile]')) {
-      e.preventDefault();
+    // abhaken: Kästchen samt Rand davor und darunter (fingerbreit) – der Text daneben öffnet das Bearbeiten
+    const punkt = q('[data-notiz-ansicht] ul.checks li'), kasten = punkt?.querySelector<HTMLInputElement>('input[data-zeile]');
+    if (punkt && kasten && e.clientX < kasten.getBoundingClientRect().right + 12) {
+      if (t === kasten) e.preventDefault();
+      const nr = Number(kasten.dataset.zeile);
+      // sofort im gemerkten Text umschalten – sonst überschriebe schnelles Abhaken mehrerer Punkte das vorige
+      if (z.detail?.art === 'notiz') { notizText = checkboxUmschalten(notizText, nr); pruefe(await body.notizAendern({ notizId: z.detail.id, text: notizText })); void detailZeigen(); return; }
       const a = detailDaten; if (!a) return;
-      pruefe(await body.aufgabeAendern({ aufgabeId: a.id, aenderungen: { beschreibung: checkboxUmschalten(a.beschreibung, Number(q('[data-zeile]')!.dataset.zeile)) } }));
+      a.beschreibung = checkboxUmschalten(a.beschreibung, nr);
+      pruefe(await body.aufgabeAendern({ aufgabeId: a.id, aenderungen: { beschreibung: a.beschreibung } }));
+      void detailZeigen();
       return;
     }
     if (q('[data-notiz-ansicht]')) { z.notizBearbeiten = true; void detailZeigen(); return; }

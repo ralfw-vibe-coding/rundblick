@@ -34,6 +34,7 @@ const beide = async () => { await mac.synchronisieren(); await ruhe(); await pho
 const ext = async (b: RundblickBody, d: string) => (await b.zeitraum({ von: d, bis: d })).tage[0]!.extern;
 const finde = async (b: RundblickBody, d: string, titel: string) => (await ext(b, d)).find(e => e.titel === titel);
 const ids = (r: CommandStatus) => { if (!r.ok) throw new Error(r.fehler.join()); return r.ids!; };
+const ids2 = (r: CommandStatus) => expect(r).toMatchObject({ ok: true });
 const offene = async () => (await phone.einstellungen()).kalenderquelle.offeneAuftraege;
 
 describe('am Mac direkt', () => {
@@ -153,6 +154,22 @@ describe('vom Phone als Auftrag', () => {
     expect(dom.kalenderauftragErteilen({ auftragId: 'a', art: 'anlegen', kalender })).toMatchObject({ ok: false });
     expect(dom.kalenderauftragErteilen({ auftragId: 'a', art: 'anlegen', kalender: { ...kalender, id: '' }, neu })).toMatchObject({ ok: false });
     expect(dom.kalenderauftragErteilen({ auftragId: 'a', art: 'aendern', kalender, termin: { terminId: 't', titel: 'T', datum: '2026-11-18', start: null, dauer: 0 } })).toMatchObject({ ok: false });
+  });
+});
+
+describe('Checklisten-Kurzform „! “', () => {
+  it('wird in Aufgaben, Buchungen und Logbuch-Notizen beim Speichern ersetzt', async () => {
+    const a = ids(await mac.aufgabeErfassen({ titel: 'A', beschreibung: '! x' })).aufgabeId!;
+    expect((await mac.aufgabe({ aufgabeId: a }))!.beschreibung).toBe('- [ ] x');
+    ids2(await mac.aufgabeAendern({ aufgabeId: a, aenderungen: { beschreibung: '! y\n- z' } }));
+    expect((await mac.aufgabe({ aufgabeId: a }))!.beschreibung).toBe('- [ ] y\n- z');
+    const b = ids(await mac.buchungEintragen({ titel: 'B', datum: '2026-11-18' })).buchungId!;
+    ids2(await mac.buchungAendern({ buchungId: b, beschreibung: '! y' }));
+    expect((await mac.buchung({ buchungId: b }))!.beschreibung).toBe('- [ ] y');
+    const n = ids(await mac.notizErfassen({ text: '! Milch' })).notizId!;
+    expect((await mac.notiz({ notizId: n }))!.text).toBe('- [ ] Milch');
+    ids2(await mac.notizAendern({ notizId: n, text: '! Brot' }));
+    expect((await mac.notiz({ notizId: n }))!.text).toBe('- [ ] Brot');
   });
 });
 

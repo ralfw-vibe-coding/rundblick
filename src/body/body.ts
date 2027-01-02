@@ -2,6 +2,7 @@
 // führt eigene und externe Kalenderdaten zusammen und meldet Änderungen an die Clients.
 import { abgleich, ausBuchung, ausExtern, fingerabdruck } from './spiegel/abgleich';
 import { differenz, istDatum, istUhrzeit, plusTage } from '../basis/datum';
+import { checklistenNormalisieren } from '../basis/markdown';
 import { geaendert, stammId, tageVon, zusammen } from '../basis/extern';
 import type { DomainInterface, Ergebnis } from '../domain/interface';
 import type { Abgleich, AbgleichStand } from '../providers/abgleich/interface';
@@ -103,7 +104,7 @@ export class RundblickBody implements Body {
     const aufgabeId = this.x.ids.neu();
     const buchungId = c.buchung ? this.x.ids.neu() : undefined;
     const { buchung, neu, ...rest } = c;
-    const felder = { ...rest, neu: neu ?? true };
+    const felder = { ...rest, ...(rest.beschreibung ? { beschreibung: checklistenNormalisieren(rest.beschreibung) } : {}), neu: neu ?? true };
     const e = this.x.domain.aufgabeErfassen({ aufgabeId, felder, buchung: buchung && { ...buchung, buchungId: buchungId! } });
     return status(e, buchungId ? { aufgabeId, buchungId } : { aufgabeId });
   }
@@ -120,7 +121,10 @@ export class RundblickBody implements Body {
     });
   }
 
-  async aufgabeAendern(c: Parameters<Body['aufgabeAendern']>[0]) { return status(this.x.domain.aufgabeAendern(c)); }
+  async aufgabeAendern(c: Parameters<Body['aufgabeAendern']>[0]) {
+    const { beschreibung } = c.aenderungen;
+    return status(this.x.domain.aufgabeAendern(beschreibung ? { ...c, aenderungen: { ...c.aenderungen, beschreibung: checklistenNormalisieren(beschreibung) } } : c));
+  }
   async statusSetzen(c: Parameters<Body['statusSetzen']>[0]) { return status(this.x.domain.statusSetzen(c)); }
   async aufgabeAbschliessen(c: { aufgabeId: string }) { return status(this.x.domain.aufgabeAbschliessen({ ...c, heute: this.x.uhr.heute() })); }
   async aufgabeWiedereroeffnen(c: { aufgabeId: string }) { return status(this.x.domain.aufgabeWiedereroeffnen(c)); }
@@ -157,10 +161,11 @@ export class RundblickBody implements Body {
   async notizErfassen(c: { text: string; tags?: string[]; datum?: string }): Promise<CommandStatus> {
     const notizId = this.x.ids.neu();
     const t = c.tags === undefined ? tagsAusText(c.text) : { text: c.text, tags: c.tags };
-    return status(this.x.domain.notizErfassen({ notizId, text: t.text, tags: t.tags, datum: c.datum ?? this.x.uhr.heute() }), { notizId });
+    return status(this.x.domain.notizErfassen({ notizId, text: checklistenNormalisieren(t.text), tags: t.tags, datum: c.datum ?? this.x.uhr.heute() }), { notizId });
   }
   async notizAendern(c: { notizId: string; text?: string; tags?: string[]; datum?: string }): Promise<CommandStatus> {
     const { notizId, ...aenderungen } = c;
+    if (aenderungen.text) aenderungen.text = checklistenNormalisieren(aenderungen.text);
     return status(this.x.domain.notizAendern({ notizId, aenderungen }));
   }
   async notizVerwerfen(c: { notizId: string }): Promise<CommandStatus> {
@@ -199,6 +204,7 @@ export class RundblickBody implements Body {
   }
   async buchungAendern(c: Parameters<Body['buchungAendern']>[0]) {
     const { buchungId, ...aenderungen } = c;
+    if (aenderungen.beschreibung) aenderungen.beschreibung = checklistenNormalisieren(aenderungen.beschreibung);
     const e = this.x.domain.buchungAendern({ buchungId, aenderungen });
     if (e.ok) await this.nachExtern(buchungId);
     return status(e);

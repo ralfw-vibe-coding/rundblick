@@ -2,6 +2,7 @@
 // Jede Feldänderung wird sofort als Command an den Body geschickt.
 // Kopf: [Abschließen-Kreis] Titel … [Archiv] [Mülleimer] [×]
 import { wiederholungFelder, wiederholungFreigeben, wiederholungLesen } from '../wiederholung';
+import { titelzeile } from '../../basis/markdown';
 import { dauerText, differenz, kurz, plusTage, uhrzeit, WT, wochentag } from '../../basis/datum';
 import type { AufgabeDetails } from '../../body/interface';
 import { body } from './body';
@@ -12,7 +13,7 @@ import { markieren } from './frisch';
 import { kalenderWahlAnbinden, kalenderWahlHtml } from './kalenderwahl';
 import { I } from './icons';
 import { chipFeld } from './chipfeld';
-import { notizFeld } from './notiz';
+import { mdHilfeKnopf, notizFeld } from './notiz';
 import { anhaengeHtml, bilderHinzufuegen, grossansicht, vorschauenLaden } from './anhaenge';
 
 let schublade: HTMLDivElement | null = null;
@@ -105,7 +106,7 @@ export async function aufgabeOeffnen(id: string, fokus = false): Promise<void> {
       </div>
       ${feld('Tags', '<div data-chips="tag"></div>')}
       ${a.zurueckgestellt ? `<div class="muted hinweis-zeile">${I.wiedervorlage} Bis ${WT[wochentag(a.wiedervorlage!)]} ${kurz(a.wiedervorlage!)} zurückgestellt – bis dahin in der Liste eingeklappt.</div>` : ''}
-      ${feld('Notiz', '<div data-notiz></div>', 'style="flex:1;display:flex;flex-direction:column;min-height:140px"')}
+      ${feld(`Notiz ${mdHilfeKnopf()}`, '<div data-notiz></div>', 'style="flex:1;display:flex;flex-direction:column;min-height:140px"')}
       ${a.anhangliste.length || !gesperrt ? anhaengeHtml(a.anhangliste, id, gesperrt) : ''}
       ${gesperrt ? '' : feld('Buchung hinzufügen', `<div class="buchen">
         <input type="date" data-b="datum" value="${morgen}" title="Datum">
@@ -200,7 +201,7 @@ export async function buchungOeffnen(id: string): Promise<void> {
       ${b.aufgabeId
         ? feld('Gehört zu Aufgabe', `<a href="#" data-d="aufgabe" style="color:var(--own)">${esc(b.aufgabentitel)}</a>`)
         : '<div class="muted" style="line-height:1.5;font-size:12px">Freie Buchung ohne Aufgabe. Wird mehr daraus: „→ Aufgabe daraus machen“ – Titel und Notiz wandern mit, die Buchung bleibt und gehört dann zur Aufgabe. Oder die Buchung auf Liste/Board ziehen.</div>'}
-      ${feld('Notiz', '<div data-notiz></div>')}
+      ${feld(`Notiz ${mdHilfeKnopf()}`, '<div data-notiz></div>')}
       ${feld('Tagesauslastung', `<div>${dauerText(b.tag.belegt)} von ${dauerText(b.tag.kapazitaet)}${kapazitaetsBalken(b.tag, true)}</div>`)}
     </div>
     ${b.aufgabeId ? '' : '<div class="df"><button class="btn primary" data-d="aufgabeMachen">→ Aufgabe daraus machen</button></div>'}`;
@@ -314,7 +315,7 @@ export async function notizOeffnen(id: string, fokus = false): Promise<void> {
   if (!n) { schliessen(); return; }
   aktuell = { art: 'notiz', id };
   const s = el();
-  const titel = n.text.split('\n').map(z => z.trim()).find(Boolean)?.replace(/^#+\s*/, '') ?? '';
+  const titel = titelzeile(n.text.split('\n').find(z => z.trim()) ?? '');
   s.innerHTML = `
     <div class="dh">
       <span class="notiz-symbol" title="Notiz im Logbuch">${I.notiz}</span>
@@ -329,7 +330,7 @@ export async function notizOeffnen(id: string, fokus = false): Promise<void> {
         ${feld('Erfasst', `<div class="muted" style="padding-top:6px">${n.erfasst ? new Date(n.erfasst).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' }) : '–'}</div>`)}
       </div>
       ${feld('Tags', '<div data-chips="tag"></div>')}
-      ${feld('Notiz', '<div data-notiz></div>', 'style="flex:1;display:flex;flex-direction:column;min-height:180px"')}
+      ${feld(`Notiz ${mdHilfeKnopf()}`, '<div data-notiz></div>', 'style="flex:1;display:flex;flex-direction:column;min-height:180px"')}
       ${anhaengeHtml(n.anhangliste, id, false, 'notiz')}
     </div>`;
   chipFeld(s.querySelector('[data-chips="tag"]')!, { art: 'tag', werte: n.tags, mehrfach: true, gesperrt: false, platzhalter: 'Tag …  ↵', aendern: async w => { pruefe(await body.notizAendern({ notizId: id, tags: w })); } });
@@ -357,7 +358,7 @@ export async function notizOeffnen(id: string, fokus = false): Promise<void> {
 
 function titelSetzen(text: string): void {
   const t = schublade?.querySelector('.titel-anzeige');
-  if (t) t.textContent = text.split('\n').map(z => z.trim()).find(Boolean)?.replace(/^#+\s*/, '') ?? '';
+  if (t) t.textContent = titelzeile(text.split('\n').find(z => z.trim()) ?? '');
 }
 
 async function notizTeileAuffrischen(id: string): Promise<void> {

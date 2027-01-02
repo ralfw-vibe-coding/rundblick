@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkboxUmschalten, inline, markdownHtml } from './markdown';
+import { checkboxUmschalten, checklistenNormalisieren, checklistenpunkte, inline, markdownHilfeHtml, markdownHtml, ohneChecklistenpunkt, titelzeile } from './markdown';
 
 describe('Markdown für Notizen', () => {
   it('Auszeichnungen inline', () => {
@@ -35,5 +35,24 @@ describe('Markdown für Notizen', () => {
     expect(checkboxUmschalten(q, 2)).toBe('Einkauf\n- [ ] Milch\n- [ ] Brot');
     expect(checkboxUmschalten(q, 0)).toBe(q);
     expect(checkboxUmschalten(q, 9)).toBe(q);
+  });
+  it('Kurzform „! “ und unsaubere Schreibweisen werden zu „- [ ] “ bzw. „- [x] “', () => {
+    const ein = '! einkaufen\n  ! rasen mähen\n- [\u00a0] a\n- [] b\n-[x] c\n– [ ] d\n[ ] e\n- [X] f';
+    const aus = '- [ ] einkaufen\n  - [ ] rasen mähen\n- [ ] a\n- [ ] b\n- [x] c\n- [ ] d\n- [ ] e\n- [x] f';
+    expect(checklistenNormalisieren(ein)).toBe(aus);
+    expect(checklistenNormalisieren(aus)).toBe(aus);
+    expect(checklistenpunkte(ein)).toEqual(checklistenpunkte(aus));
+    expect(markdownHtml(ein)).toBe(markdownHtml(aus));
+    expect(checkboxUmschalten(ein, 2).split('\n')[2]).toBe('- [x] a');
+  });
+  it('keine Checkliste: Ausruf ohne Leerzeichen oder mitten im Text, Links, Listen', () => {
+    const q = '!wichtig\nAchtung ! hier\n!\n- [Link](https://a.de)\n- [x](https://a.de)\n- Punkt\n**fett**';
+    expect(checklistenNormalisieren(q)).toBe(q);
+  });
+  it('Titel ohne Zeichen davor; Punkt entfernen; Hilfe zeigt Eingabe und Ergebnis', () => {
+    expect(['# Titel', '- [ ] Milch', '! Brot', 'Text'].map(titelzeile)).toEqual(['Titel', 'Milch', 'Brot', 'Text']);
+    expect(ohneChecklistenpunkt('A\n- [x] Milch\n- [ ] Brot', 'Milch')).toBe('A\n- [ ] Brot');
+    expect(markdownHilfeHtml()).toContain('<code>! einkaufen</code></td><td class="md"><ul class="checks">');
+    expect(markdownHilfeHtml()).not.toContain('href');
   });
 });

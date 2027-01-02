@@ -1,4 +1,5 @@
 // Commands rund um Notizen (Logbuch). Eine Notiz ist nur Text (erste Zeile = Titel), Tags, Bilder und ein Tag.
+import { titelzeile } from '../../basis/markdown';
 import { istDatum } from '../../basis/datum';
 import type { EventStore } from '../../providers/eventstore/interface';
 import { tag, type NeuesEvent } from '../../schema/events';
@@ -24,7 +25,7 @@ export function titelUndRest(text: string): { titel: string; rest: string } {
   const zeilen = text.split('\n');
   const i = zeilen.findIndex(z => z.trim());
   if (i < 0) return { titel: '', rest: '' };
-  return { titel: zeilen[i]!.replace(/^\s*#+\s*/, '').trim(), rest: zeilen.slice(i + 1).join('\n').replace(/^\n+/, '') };
+  return { titel: titelzeile(zeilen[i]!), rest: zeilen.slice(i + 1).join('\n').replace(/^\n+/, '') };
 }
 
 export function notizErfassen(es: EventStore, c: { notizId: Id; text: string; tags?: string[]; datum: Datum }): Ergebnis {

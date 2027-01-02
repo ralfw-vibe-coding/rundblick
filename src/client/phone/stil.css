@@ -419,3 +419,22 @@
 .k-check { justify-content: flex-start; color: var(--ink); }
 .k-check input { width: 20px; height: 20px; margin: 0; flex: none; accent-color: var(--own); }
 .feld label.wert.k-check { font-size: 15px; color: var(--ink); margin: 0; display: flex; }
+/* Checklisten: großes Ziel für den Finger; Formatierungshilfe */
+.notiz .md ul.checks li { padding: 5px 0; }
+.notiz .md ul.checks li input { width: 20px; height: 20px; }
+.notiz { position: relative; }
+.md-info { border: 0; background: none; color: var(--mute); padding: 4px; display: inline-grid; place-items: center; vertical-align: middle; }
+.md-info svg.lucide { width: 17px; height: 17px; }
+.notiz > .md-info { position: absolute; top: 2px; right: 2px; padding: 8px; z-index: 1; }
+.notiz.gross > .md, .notiz > .notiz-text { padding-right: 26px; }
+.md-hilfe { width: 100%; border-collapse: collapse; font-size: 15px; }
+.md-hilfe td { padding: 6px 4px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+.md-hilfe code { font-size: 13.5px; background: #f3f1ec; padding: 1px 5px; border-radius: 4px; white-space: nowrap; }
+.md-hilfe .md p, .md-hilfe .md ul, .md-hilfe .md ol, .md-hilfe .md h4 { margin: 0; }
+.md-hilfe .md ul, .md-hilfe .md ol { padding-left: 20px; }
+.md-hilfe .md ul.checks { list-style: none; padding-left: 0; }
+.md-hilfe .md ul.checks li { display: flex; gap: 8px; align-items: center; }
+.md-hilfe .md ul.checks input { width: 18px; height: 18px; margin: 0; }
+.md-hilfe .md .an span { text-decoration: line-through; color: var(--mute); }
+.md-hilfe .md a { color: var(--own); text-decoration: underline; }
+.md-hilfe + p { font-size: 13px; color: var(--mute); }
